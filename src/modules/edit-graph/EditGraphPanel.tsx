@@ -411,14 +411,7 @@ const EditGraphView: React.FC<{
             card.style.maxWidth = `${Math.max(0, bounds.right - bounds.left)}px`;
             card.style.maxHeight = `${maxHeight}px`;
             const gap = pointer ? 12 : (nodeBounds?.width ?? 0) / 2 + 8;
-            let rect = card.getBoundingClientRect();
-            const sideSpace = Math.max(anchor.x - bounds.left, bounds.right - anchor.x);
-            const verticalSpace = Math.max(anchor.y - bounds.top, bounds.bottom - anchor.y) - gap;
-            if (sideSpace < rect.width + gap && verticalSpace >= 96 && verticalSpace < rect.height) {
-                card.style.maxHeight = `${verticalSpace}px`;
-                rect = card.getBoundingClientRect();
-            }
-            const { left, top } = positionEditCard(anchor, rect, bounds, gap);
+            const { left, top } = positionEditCard(anchor, card.getBoundingClientRect(), bounds, gap);
             card.style.left = `${left}px`;
             card.style.top = `${top}px`;
             card.style.visibility = maxHeight > 0 ? 'visible' : 'hidden';
@@ -478,9 +471,12 @@ const EditGraphView: React.FC<{
         const start = drag.current;
         if (start?.id !== event.pointerId) return;
         drag.current = null;
+        const element = event.currentTarget;
+        const tapRadius = event.pointerType === 'mouse' ? 4 : 8;
         if (event.type === 'pointerup' && event.button === 0 && !start.moved &&
-            Math.hypot(event.clientX - start.x, event.clientY - start.y) < 4) clearSelection();
-        delete event.currentTarget.dataset.dragging;
+            element.scrollLeft === start.left && element.scrollTop === start.top &&
+            Math.hypot(event.clientX - start.x, event.clientY - start.y) < tapRadius) clearSelection();
+        delete element.dataset.dragging;
     };
 
     const orderedEdges = [
@@ -533,22 +529,31 @@ const EditGraphView: React.FC<{
                 }}
                 tabIndex={0} role="region" aria-label="Граф правок" onPointerLeave={() => setPreviewId(null)}
                 onPointerDown={(event) => {
-                    if (event.pointerType !== 'mouse' || (event.button !== 0 && event.button !== 1) ||
+                    const mouse = event.pointerType === 'mouse';
+                    if (!event.isPrimary || (event.button !== 0 && !(mouse && event.button === 1)) ||
                         !(event.target instanceof Element) || event.target.closest('button, a, .forge-history-edge-hit')) return;
                     const element = event.currentTarget;
                     const rect = element.getBoundingClientRect();
-                    if (event.clientX - rect.left >= element.clientWidth || event.clientY - rect.top >= element.clientHeight) return;
-                    event.preventDefault();
+                    const x = event.clientX - rect.left - element.clientLeft;
+                    const y = event.clientY - rect.top - element.clientTop;
+                    if (x < 0 || y < 0 || x >= element.clientWidth || y >= element.clientHeight) return;
+
                     drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, left: element.scrollLeft, top: element.scrollTop, moved: false };
-                    element.dataset.dragging = '';
-                    element.setPointerCapture(event.pointerId);
+                    if (mouse) {
+                        event.preventDefault();
+                        element.dataset.dragging = '';
+                        element.setPointerCapture(event.pointerId);
+                    }
                 }}
                 onPointerMove={(event) => {
                     const start = drag.current;
                     if (start?.id !== event.pointerId) return;
-                    if (!start.moved && Math.hypot(event.clientX - start.x, event.clientY - start.y) < 4) return;
+                    const mouse = event.pointerType === 'mouse';
+                    if (!start.moved && Math.hypot(event.clientX - start.x, event.clientY - start.y) < (mouse ? 4 : 8)) return;
                     start.moved = true;
-                    event.currentTarget.scrollTo(start.left + start.x - event.clientX, start.top + start.y - event.clientY);
+                    if (mouse) {
+                        event.currentTarget.scrollTo(start.left + start.x - event.clientX, start.top + start.y - event.clientY);
+                    }
                 }}
                 onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag}>
                 <div ref={canvas} className="forge-history-canvas" style={{ width, height, zoom }}>

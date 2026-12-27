@@ -193,8 +193,7 @@ export const positionEditCard = (
 	const topSpace = anchor.y - bounds.top;
 	const right = rightSpace >= leftSpace;
 	const below = bottomSpace >= topSpace;
-	const beside = Math.max(leftSpace, rightSpace) >= card.width + gap ||
-		Math.max(topSpace, bottomSpace) < card.height + gap;
+	const beside = Math.max(leftSpace, rightSpace) >= card.width + gap;
 
 	const x = beside ? (right ? anchor.x + gap : anchor.x - gap - card.width) : anchor.x - card.width / 2;
 	const y = beside ? anchor.y - card.height / 2 : (below ? anchor.y + gap : anchor.y - gap - card.height);

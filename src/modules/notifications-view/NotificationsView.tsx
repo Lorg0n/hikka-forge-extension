@@ -214,7 +214,6 @@ export default function NotificationsView() {
         }).catch(() => {});
         return () => { active = false; browser.storage.onChanged.removeListener(onChange); };
     }, []);
-    const loadMoreRef = useRef<HTMLDivElement>(null);
     const loadingRef = useRef(false);
     const cacheRef = useRef<NotificationsCache>({ head: '', pages: {} });
     const cacheKeyRef = useRef<string | null>(null);
@@ -278,15 +277,6 @@ export default function NotificationsView() {
         } catch (e) { setError(e instanceof Error ? e.message : 'Не вдалося завантажити сповіщення.'); } finally { loadingRef.current = false; setLoading(false); }
     }, [fetchPage]);
     useEffect(() => { void load(1); void loadCount(); }, [load, loadCount]);
-    useEffect(() => {
-        const target = loadMoreRef.current;
-        if (!target || loading || error || query.trim() || statusFilter !== 'all' || category !== 'all' || page === 0 || page >= pages) return;
-        const observer = new IntersectionObserver(entries => {
-            if (entries.some(entry => entry.isIntersecting)) void load(page + 1);
-        }, { rootMargin: '300px' });
-        observer.observe(target);
-        return () => observer.disconnect();
-    }, [page, pages, loading, error, load, query, statusFilter, category, selecting]);
     const searchActive = debouncedQuery.length > 0;
     useEffect(() => {
         if (page === 0) return;
@@ -362,15 +352,24 @@ export default function NotificationsView() {
         return { day, entries: groupNotifications ? groupSimilarNotifications(list) : list.map(item => ({ kind: 'single' as const, item })) };
     }), [displayed, groupNotifications]);
     const totalEntries = sections.reduce((total, section) => total + section.entries.length, 0);
+    const canRevealMore = visibleEntries < totalEntries;
+    const canLoadNextPage = !loading && !error && !query.trim() && !searchActive &&
+        statusFilter === 'all' && category === 'all' && page > 0 && page < pages;
     useEffect(() => {
         const target = resultsEndRef.current;
-        if (!target || visibleEntries >= totalEntries) return;
+        if (!target || (!canRevealMore && !canLoadNextPage)) return;
+
         const observer = new IntersectionObserver(entries => {
-            if (entries.some(entry => entry.isIntersecting)) setVisibleEntries(current => Math.min(current + 50, totalEntries));
+            if (!entries.some(entry => entry.isIntersecting)) return;
+            if (canRevealMore) {
+                setVisibleEntries(current => Math.min(current + 50, totalEntries));
+            } else {
+                void load(page + 1);
+            }
         }, { rootMargin: '400px' });
         observer.observe(target);
         return () => observer.disconnect();
-    }, [visibleEntries, totalEntries, selecting]);
+    }, [canRevealMore, canLoadNextPage, visibleEntries, totalEntries, page, load]);
     let remainingEntries = visibleEntries;
     return <ModulePage stateKey="notifications" className="pb-[calc(var(--tab-bar-height,68px)+var(--safe-area-bottom,0px))] md:pb-0"><div className="flex min-h-[70vh] flex-col gap-8 md:gap-12" onDoubleClick={event => { if (event.target === event.currentTarget) cancelSelection(); }}>
         <PageHeader
@@ -407,14 +406,13 @@ export default function NotificationsView() {
             if (!visible.length) return null;
             return <section key={day}><div className="border-y border-border bg-muted/40 px-3 py-1.5 text-xs font-medium text-muted-foreground">{day === 'today' ? 'Сьогодні' : day === 'yesterday' ? 'Вчора' : 'Раніше'}</div>{visible.map(entry => { const mark = (id: string) => { void markSeen(id).then(loadCount).catch(() => setError('Не вдалося позначити сповіщення прочитаним.')); }; return entry.kind === 'group' ? <NotificationGroup key={entry.key} items={entry.items} markSeen={mark} selecting={selecting} selectedIds={selectedIds} toggle={toggle} toggleGroup={toggleGroup} /> : <NotificationRow key={entry.item.reference} item={entry.item} markSeen={mark} selecting={selecting} selected={selectedIds.has(entry.item.reference)} toggle={toggle} />; })}</section>;
         })}
-        {visibleEntries < totalEntries && <div ref={resultsEndRef} aria-hidden="true" className="h-px" />}
         {searching && <span className="sr-only" role="status">Завантажено {searchProgress} із {pages} сторінок</span>}
         {(searchActive || statusFilter !== 'all' || category !== 'all') && searchError && <p className="p-4 text-sm text-destructive" role="alert">{searchError}</p>}
         {!searchActive && loading && (page === 0 ? <NotificationsSkeleton /> : <div className="flex justify-center p-4" role="status" aria-label="Завантаження"><LoaderCircle className="size-5 animate-spin text-muted-foreground" /></div>)}
         {(searchActive || statusFilter !== 'all' || category !== 'all') && searching && !displayed.length && <NotificationsSkeleton />}
         {!searchActive && error && <div className="p-4"><p className="text-sm text-destructive">{error}</p><Button variant="outline" onClick={() => void load(page ? page + 1 : 1)}>Спробувати ще</Button></div>}
         {!loading && !searching && !searchError && !error && !displayed.length && <div className="p-8 text-center"><MaterialSymbolsNotificationsRounded className="mx-auto mb-3 size-6 text-muted-foreground" /><p className="font-medium">Сповіщень не знайдено</p><p className="text-sm text-muted-foreground">{searchActive || statusFilter !== 'all' || category !== 'all' ? 'Спробуйте змінити пошуковий запит або фільтр' : 'Тут будуть відображатись майбутні сповіщення'}</p></div>}
-        {!searchActive && statusFilter === 'all' && category === 'all' && visibleEntries >= totalEntries && page > 0 && page < pages && <div ref={loadMoreRef} aria-hidden="true" className="h-px" />}
+        {(canRevealMore || canLoadNextPage) && <div ref={resultsEndRef} aria-hidden="true" className="h-px" />}
     </div></div>
     </div></ModulePage>;
 }

@@ -157,7 +157,7 @@ export interface EditGraph {
 export const GEO = {
 	nodeSize: 34,
 	nodeRadius: 17,
-	laneWidth: 80,
+	laneWidth: 56,
 	rowHeight: 64,
 	padX: 28,
 	padY: 32,
@@ -165,8 +165,8 @@ export const GEO = {
 	dotRadius: 4,
 } as const;
 
-/** Preferred category lanes alternate around main. */
-const categoryLane = (index: number): number =>
+/** Side lanes alternate around main. */
+const sideLane = (index: number): number =>
 	index % 2 === 0 ? index / 2 + 1 : -(index + 1) / 2;
 
 const sidePadding = GEO.padX + GEO.nodeRadius;
@@ -339,14 +339,6 @@ export const branchPathsD = (
 	return `${start} ${end}`;
 };
 
-interface LaneInterval {
-	start: number;
-	end: number;
-}
-
-const overlaps = (a: LaneInterval, b: LaneInterval): boolean =>
-	a.start < b.end && b.start < a.end;
-
 export const buildEditGraph = (edits: EditListItem[]): EditGraph => {
 	const prepared: PreparedEdit[] = edits.map((edit) => ({
 		edit,
@@ -397,47 +389,33 @@ export const buildEditGraph = (edits: EditListItem[]): EditGraph => {
 	const nodeById = new Map(nodes.map((node) => [node.edit.edit_id, node]));
 
 	const presentGroups = sortGroups(nodes.flatMap((node) => node.groups));
-	const categoryLanes = new Map(presentGroups.map((group, index) => [group, categoryLane(index)]));
-	const laneIntervals = new Map<number, LaneInterval[]>();
-	let laneExtent = Math.ceil(presentGroups.length / 2);
+	const lanes: { position: number; endRow: number; groups: FieldGroup[]; type: string }[] = [];
+	const preferredLanes = new Map<string, number>();
+	for (const node of nodes) {
+		const type = node.groups.join("|");
+		const preferred = preferredLanes.get(type);
+		// Rows are processed newest first. An expired span leaves its lane
+		// free, so a new lane is needed only when every existing one is busy.
+		const free = lanes.filter(({ endRow }) => endRow <= node.row);
+		let lane = free.find(({ position }) => position === preferred) ??
+			free.find((candidate) => candidate.type === type) ??
+			free.find((candidate) => candidate.groups.some((group) => node.groups.includes(group))) ??
+			free[0];
 
-	// Give single-category edits first choice of their category lanes.
-	const laneOrder = [
-		...nodes.filter((node) => node.groups.length === 1),
-		...nodes.filter((node) => node.groups.length > 1),
-	];
-	for (const node of laneOrder) {
-		const interval: LaneInterval = { start: node.row, end: rowById.get(node.parentIds[0]) ?? baseRow };
-		const anchors = node.groups.map((group) => categoryLanes.get(group)!);
-		const min = Math.min(...anchors);
-		const max = Math.max(...anchors);
-		const center = (min + max) / 2;
-		const mixed = anchors.length > 1;
-		const step = mixed ? 0.5 : 1;
-		const candidates: number[] = [];
-		// Include spare lanes beyond the occupied area so every edit has a slot.
-		for (let lane = -laneExtent - 1; lane <= laneExtent + 1; lane += step) {
-			if (lane !== 0 && (laneIntervals.get(lane) ?? []).every((taken) => !overlaps(taken, interval))) {
-				candidates.push(lane);
-			}
+		const endRow = rowById.get(node.parentIds[0]) ?? baseRow;
+		if (lane) {
+			lane.endRow = endRow;
+			lane.groups = node.groups;
+			lane.type = type;
+		} else {
+			lane = { position: sideLane(lanes.length), endRow, groups: node.groups, type };
+			lanes.push(lane);
 		}
-		const inside = (lane: number) => lane > min && lane < max;
-		candidates.sort((a, b) =>
-			Number(inside(b)) - Number(inside(a)) ||
-			Math.abs(a - center) - Math.abs(b - center) ||
-			Math.abs(a) - Math.abs(b) ||
-			b - a,
-		);
-
-		node.lane = candidates[0];
-		const intervals = laneIntervals.get(node.lane) ?? [];
-		intervals.push(interval);
-		laneIntervals.set(node.lane, intervals);
-		laneExtent = Math.max(laneExtent, Math.ceil(Math.abs(node.lane)));
+		node.lane = lane.position;
+		if (preferred === undefined) preferredLanes.set(type, lane.position);
 	}
 
-	// Bound the drawing by occupied lanes, including main and half lanes.
-	const occupiedLanes = [0, ...laneIntervals.keys()];
+	const occupiedLanes = [0, ...lanes.map(({ position }) => position)];
 	const leftLane = Math.min(...occupiedLanes);
 	const rightLane = Math.max(...occupiedLanes);
 

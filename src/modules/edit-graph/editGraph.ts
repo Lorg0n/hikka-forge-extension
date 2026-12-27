@@ -1,7 +1,9 @@
 import type { EditListItem } from "@/services/editService";
 
 type BaseFieldGroup = "title" | "synopsis" | "synonyms" | "other";
-export type FieldGroup = BaseFieldGroup | `synopsis:${string}`;
+type LocalizedField = "title" | "synopsis";
+type LocalizedGroup = `${LocalizedField}:${string}`;
+export type FieldGroup = BaseFieldGroup | LocalizedGroup;
 
 /** Virtual root of the main line: the initial content state (user 0). */
 export const BASE_ID = -1;
@@ -22,25 +24,53 @@ const GROUP_COLORS: Record<BaseFieldGroup, string> = {
 	other: "#f472b6",
 };
 
-const SYNOPSIS_COLORS: Readonly<Record<string, string>> = {
-	ua: "#4ade80",
-	en: "#fbbf24",
-	ja: "#22d3ee",
+const LOCALIZED_COLORS: Record<LocalizedField, ReadonlyMap<string, string>> = {
+	title: new Map([
+		["ua", "#60a5fa"],
+		["en", "#fb923c"],
+		["ja", "#a78bfa"],
+		["original", "#2dd4bf"],
+	]),
+	synopsis: new Map([
+		["ua", "#4ade80"],
+		["en", "#fbbf24"],
+		["ja", "#22d3ee"],
+	]),
 };
 
-const isLocalizedSynopsis = (group: FieldGroup): group is `synopsis:${string}` =>
-	group.startsWith("synopsis:");
+const languageNames = new Intl.DisplayNames(["uk"], { type: "language", fallback: "none" });
 
-export const getGroupLabel = (group: FieldGroup): string =>
-	isLocalizedSynopsis(group) ? `Опис ${group.slice("synopsis:".length).toUpperCase()}` : GROUP_LABELS[group];
+const isLocalizedGroup = (group: FieldGroup): group is LocalizedGroup =>
+	group.startsWith("title:") || group.startsWith("synopsis:");
+
+const localizedField = (group: LocalizedGroup): LocalizedField =>
+	group.startsWith("title:") ? "title" : "synopsis";
+
+export const getGroupLabel = (group: FieldGroup): string => {
+	if (!isLocalizedGroup(group)) return GROUP_LABELS[group];
+	const field = localizedField(group);
+	const language = group.slice(field.length + 1);
+	if (language === "original") return "Оригінальна назва";
+
+	let name: string | undefined;
+	try {
+		const tag = language.replace(/^ua(?=-|$)/, "uk");
+		name = languageNames.of(tag);
+	} catch {
+		// Unknown or malformed tags can still be displayed by their code.
+	}
+	return `${GROUP_LABELS[field]} · ${name ?? language.toUpperCase()}`;
+};
 
 export const getGroupColor = (group: FieldGroup): string => {
-	if (!isLocalizedSynopsis(group)) return GROUP_COLORS[group];
-	const language = group.slice("synopsis:".length);
-	if (Object.prototype.hasOwnProperty.call(SYNOPSIS_COLORS, language)) return SYNOPSIS_COLORS[language];
+	if (!isLocalizedGroup(group)) return GROUP_COLORS[group];
+	const field = localizedField(group);
+	const language = group.slice(field.length + 1);
+	const color = LOCALIZED_COLORS[field].get(language);
+	if (color) return color;
 
 	// Keep the color stable when the same language appears in other graphs.
-	let hash = 0;
+	let hash = field === "title" ? 137 : 0;
 	for (const character of language) {
 		hash = (Math.imul(hash, 31) + character.charCodeAt(0)) >>> 0;
 	}
@@ -48,32 +78,32 @@ export const getGroupColor = (group: FieldGroup): string => {
 };
 
 const groupOrder = (group: FieldGroup): number =>
-	GROUP_ORDER.indexOf(isLocalizedSynopsis(group) ? "synopsis" : group);
+	GROUP_ORDER.indexOf(isLocalizedGroup(group) ? localizedField(group) : group);
 
 const sortGroups = (groups: Iterable<FieldGroup>): FieldGroup[] =>
 	[...new Set(groups)].sort((a, b) => groupOrder(a) - groupOrder(b) || a.localeCompare(b));
 
-const FIELD_GROUP_BY_FIELD: Record<string, BaseFieldGroup> = {
-	synopsis: "synopsis",
-	description: "synopsis",
-	title_ua: "title",
-	title_en: "title",
-	title_ja: "title",
-	title_original: "title",
-	name_ua: "title",
-	name_en: "title",
-	name_ja: "title",
-	name_native: "title",
-	synonyms: "synonyms",
-};
+const FIELD_GROUP_BY_FIELD = new Map<string, FieldGroup>([
+	["title", "title"],
+	["name", "title"],
+	["title_original", "title:original"],
+	["name_native", "title:original"],
+	["synopsis", "synopsis"],
+	["description", "synopsis"],
+	["synonyms", "synonyms"],
+]);
 
 export const getFieldGroup = (field: string): FieldGroup => {
-	const language = /^(?:synopsis|description)_([a-z]{2,3}(?:[-_][a-z0-9]{2,8})*)$/i.exec(field)?.[1];
-	if (language) {
-		const normalized = language.toLowerCase().replace(/_/g, "-");
-		return `synopsis:${normalized === "uk" ? "ua" : normalized}`;
-	}
-	return FIELD_GROUP_BY_FIELD[field] ?? "other";
+	const knownGroup = FIELD_GROUP_BY_FIELD.get(field);
+	if (knownGroup) return knownGroup;
+
+	const match = /^(title|name|synopsis|description)_([a-z]{2,3}(?:[-_][a-z0-9]{2,8})*)$/i.exec(field);
+	if (!match) return "other";
+
+	const [, prefix, language] = match;
+	const kind = /^(title|name)$/i.test(prefix) ? "title" : "synopsis";
+	const tag = language.toLowerCase().replace(/_/g, "-").replace(/^uk(?=-|$)/, "ua");
+	return `${kind}:${tag}`;
 };
 
 export interface EditGraphNode {
@@ -113,7 +143,8 @@ export interface EditGraph {
 	/** Newest first, matching row order. */
 	nodes: EditGraphNode[];
 	edges: EditGraphEdge[];
-	laneExtent: number;
+	leftLane: number;
+	rightLane: number;
 	/** Row index of the virtual base node (below the oldest edit). */
 	baseRow: number;
 	/** Branch colors through each row's dot on main (merged own end + children starts); empty rows get no dot. */
@@ -138,12 +169,14 @@ export const GEO = {
 const categoryLane = (index: number): number =>
 	index % 2 === 0 ? index / 2 + 1 : -(index + 1) / 2;
 
-export const graphWidth = (laneExtent: number): number =>
-	GEO.padX * 2 + (2 * laneExtent + 1) * GEO.laneWidth;
+const sidePadding = GEO.padX + GEO.nodeRadius;
+
+export const graphWidth = (leftLane: number, rightLane: number): number =>
+	2 * sidePadding + (rightLane - leftLane) * GEO.laneWidth;
 
 /** A lane is a signed distance from main, measured in lane widths. */
-export const nodeX = (lane: number, laneExtent: number): number =>
-	GEO.padX + (lane + laneExtent) * GEO.laneWidth + GEO.laneWidth / 2;
+export const nodeX = (lane: number, leftLane: number): number =>
+	sidePadding + (lane - leftLane) * GEO.laneWidth;
 
 export const nodeY = (row: number): number =>
 	GEO.padY + row * GEO.rowHeight + GEO.rowHeight / 2;
@@ -280,25 +313,25 @@ const inferParents = (
 };
 
 /** Point where a branch leaves the shared horizontal run. */
-export const branchJunctionX = (edge: EditGraphEdge, laneExtent: number, anchorLane: number): number => {
-	const anchorX = nodeX(anchorLane, laneExtent);
-	const laneX = nodeX(edge.fromLane, laneExtent);
+export const branchJunctionX = (edge: EditGraphEdge, leftLane: number, anchorLane: number): number => {
+	const anchorX = nodeX(anchorLane, leftLane);
+	const laneX = nodeX(edge.fromLane, leftLane);
 	return laneX - Math.sign(laneX - anchorX) * GEO.cornerRadius;
 };
 
 export const branchPathsD = (
 	edge: EditGraphEdge,
-	laneExtent: number,
+	leftLane: number,
 	merged: boolean,
 	offset = 0,
 ): string => {
-	const laneX = nodeX(edge.fromLane, laneExtent) + offset;
-	const startX = branchJunctionX(edge, laneExtent, edge.toLane);
-	const endX = branchJunctionX(edge, laneExtent, 0);
+	const laneX = nodeX(edge.fromLane, leftLane) + offset;
+	const startX = branchJunctionX(edge, leftLane, edge.toLane);
+	const endX = branchJunctionX(edge, leftLane, 0);
 	const startY = nodeY(edge.toRow);
 	const endY = nodeY(edge.fromRow);
 	const start = edge.fromLane === edge.toLane
-		? `M ${nodeX(edge.toLane, laneExtent)} ${startY}`
+		? `M ${nodeX(edge.toLane, leftLane)} ${startY}`
 		: `M ${startX} ${startY} Q ${laneX} ${startY} ${laneX} ${startY - GEO.cornerRadius}`;
 	const end = merged
 		? `L ${laneX} ${endY + GEO.cornerRadius} Q ${laneX} ${endY} ${endX} ${endY}`
@@ -403,6 +436,11 @@ export const buildEditGraph = (edits: EditListItem[]): EditGraph => {
 		laneExtent = Math.max(laneExtent, Math.ceil(Math.abs(node.lane)));
 	}
 
+	// Bound the drawing by occupied lanes, including main and half lanes.
+	const occupiedLanes = [0, ...laneIntervals.keys()];
+	const leftLane = Math.min(...occupiedLanes);
+	const rightLane = Math.max(...occupiedLanes);
+
 	const edges: EditGraphEdge[] = [];
 	for (const node of nodes) {
 		// Exactly one branch per edit (parentIds was truncated to the primary
@@ -435,12 +473,12 @@ export const buildEditGraph = (edits: EditListItem[]): EditGraph => {
 	}
 
 	// Keep avatars clear of neighboring shared runs and their elbows.
-	const mainX = nodeX(0, laneExtent);
+	const mainX = nodeX(0, leftLane);
 	const connectors: { id: number; laneX: number; anchorX: number; rowY: number }[] = [];
 	for (const edge of edges) {
-		const laneX = nodeX(edge.fromLane, laneExtent);
+		const laneX = nodeX(edge.fromLane, leftLane);
 		if (edge.fromLane !== edge.toLane) {
-			connectors.push({ id: edge.fromId, laneX, anchorX: nodeX(edge.toLane, laneExtent), rowY: nodeY(edge.toRow) });
+			connectors.push({ id: edge.fromId, laneX, anchorX: nodeX(edge.toLane, leftLane), rowY: nodeY(edge.toRow) });
 		}
 		if (nodeById.get(edge.fromId)?.isTrunk) {
 			connectors.push({ id: edge.fromId, laneX, anchorX: mainX, rowY: nodeY(edge.fromRow) });
@@ -453,11 +491,11 @@ export const buildEditGraph = (edits: EditListItem[]): EditGraph => {
 			x >= Math.min(anchorX, laneX) && x <= Math.max(anchorX, laneX),
 		);
 	for (const node of nodes) {
-		const laneX = nodeX(node.lane, laneExtent);
+		const laneX = nodeX(node.lane, leftLane);
 		const collidesWithAvatar = (y: number): boolean =>
 			nodes.some((other) =>
 				other !== node &&
-				Math.hypot(nodeX(other.lane, laneExtent) - laneX, other.avatarY - y) <
+				Math.hypot(nodeX(other.lane, leftLane) - laneX, other.avatarY - y) <
 					2 * GEO.nodeRadius + 2,
 			);
 		if (!crossesConnector(node.edit.edit_id, laneX, node.avatarY) && !collidesWithAvatar(node.avatarY)) continue;
@@ -504,7 +542,8 @@ export const buildEditGraph = (edits: EditListItem[]): EditGraph => {
 	return {
 		nodes,
 		edges,
-		laneExtent,
+		leftLane,
+		rightLane,
 		baseRow,
 		rowColors,
 		presentGroups,

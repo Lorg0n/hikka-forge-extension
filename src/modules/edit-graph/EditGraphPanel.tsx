@@ -6,8 +6,9 @@ import { fetchContentEdits, type EditListItem, type EditStatus } from '@/service
 import {
     BASE_ID,
     GEO,
-    GROUP_COLORS,
-    GROUP_LABELS,
+    getFieldGroup,
+    getGroupColor,
+    getGroupLabel,
     buildEditGraph,
     branchPathsD,
     branchJunctionX,
@@ -41,13 +42,13 @@ const STATUS_LABELS: Record<string, string> = {
 
 const STATUS_BADGE_COLORS: Record<string, string> = {
     pending: 'var(--warning)',
-    denied: 'var(--destructive)',
+    denied: 'var(--forge-history-denied-color)',
     closed: 'var(--muted-foreground)',
 };
 
 const getBranchColor = (group: FieldGroup, status: EditStatus): string => {
-    const fieldColor = GROUP_COLORS[group];
-    if (status === 'denied') return `color-mix(in srgb, #f87171 80%, ${fieldColor})`;
+    const fieldColor = getGroupColor(group);
+    if (status === 'denied') return STATUS_BADGE_COLORS.denied;
     if (status === 'closed') return `color-mix(in srgb, #9ca3af 90%, ${fieldColor})`;
     return fieldColor;
 };
@@ -64,14 +65,10 @@ const FIELD_LABELS: Record<string, string> = {
     name_en: 'Імʼя EN',
     name_ja: 'Імʼя JA',
     name_native: 'Оригінальна назва',
-    description_ua: 'Опис UA',
-    description_en: 'Опис EN',
     title_ua: 'Назва UA',
     title_en: 'Назва EN',
     title_ja: 'Назва JA',
     title_original: 'Оригінальна назва',
-    synopsis_ua: 'Опис UA',
-    synopsis_en: 'Опис EN',
     synonyms: 'Синоніми',
 };
 
@@ -87,7 +84,10 @@ const CONTENT_TYPE_TO_SEGMENT: Record<string, string> = {
 
 const getStatusLabel = (status: EditStatus): string => STATUS_LABELS[status] ?? status;
 
-const getFieldLabel = (field: string): string => FIELD_LABELS[field] ?? field;
+const getFieldLabel = (field: string): string => {
+    const group = getFieldGroup(field);
+    return group === 'synopsis' || group.startsWith('synopsis:') ? getGroupLabel(group) : FIELD_LABELS[field] ?? field;
+};
 
 const getContentTitle = (edit: EditListItem | undefined, slug: string): string => {
     const content = edit?.content;
@@ -163,25 +163,25 @@ const FadeLine: React.FC<{
 };
 
 const ringBackground = (groups: FieldGroup[]): string => {
-    if (groups.length === 1) return GROUP_COLORS[groups[0]];
+    if (groups.length === 1) return getGroupColor(groups[0]);
     const slice = 360 / groups.length;
     const stops = groups
-        .map((group, index) => `${GROUP_COLORS[group]} ${index * slice}deg ${(index + 1) * slice}deg`)
+        .map((group, index) => `${getGroupColor(group)} ${index * slice}deg ${(index + 1) * slice}deg`)
         .join(', ');
     return `conic-gradient(${stops})`;
 };
 
 const EditNodeView: React.FC<{
     node: EditGraphNode;
-    laneCount: number;
+    laneExtent: number;
     selected: boolean;
     dimmed: boolean;
     onSelect: () => void;
     onPreview: (id: number | null) => void;
     onFocusNode: (id: number | null) => void;
-}> = ({ node, laneCount, selected, dimmed, onSelect, onPreview, onFocusNode }) => {
+}> = ({ node, laneExtent, selected, dimmed, onSelect, onPreview, onFocusNode }) => {
     const { edit, groups, lane } = node;
-    const x = nodeX(lane, laneCount);
+    const x = nodeX(lane, laneExtent);
     const y = node.avatarY;
     const r = GEO.nodeRadius;
     const author = edit.author;
@@ -235,8 +235,8 @@ const EditNodeView: React.FC<{
     );
 };
 
-const BaseNodeView: React.FC<{ row: number; laneCount: number; href: string }> = ({ row, laneCount, href }) => {
-    const x = nodeX(0, laneCount);
+const BaseNodeView: React.FC<{ row: number; laneExtent: number; href: string }> = ({ row, laneExtent, href }) => {
+    const x = nodeX(0, laneExtent);
     const y = nodeY(row);
     const r = GEO.nodeRadius;
     return (
@@ -272,25 +272,28 @@ const SharedJunctions: React.FC<{
     isDimmed: (id: number) => boolean;
     onSelect: (nodes: EditGraphNode[]) => void;
 }> = ({ graph, activeId, isDimmed, onSelect }) => {
-    const { nodes, edges, laneCount } = graph;
-    const mainX = nodeX(0, laneCount);
+    const { nodes, edges, laneExtent } = graph;
     const nodeById = new Map(nodes.map((node) => [node.edit.edit_id, node]));
-    const junctions = new Map<string, { row: number; side: number; members: JunctionMember[] }>();
+    const junctions = new Map<string, { row: number; anchorX: number; side: number; members: JunctionMember[] }>();
 
     for (const edge of edges) {
         const node = nodeById.get(edge.fromId);
         if (!node) continue;
-        const x = branchJunctionX(edge, laneCount);
-        const side = Math.sign(x - mainX);
-        for (const row of node.isTrunk ? [edge.toRow, edge.fromRow] : [edge.toRow]) {
-            const key = `${row}:${side}`;
-            const junction = junctions.get(key) ?? { row, side, members: [] };
-            junction.members.push({ node, distance: Math.abs(x - mainX) });
+        const endpoints = [{ row: edge.toRow, lane: edge.toLane }];
+        if (node.isTrunk) endpoints.push({ row: edge.fromRow, lane: 0 });
+        for (const { row, lane } of endpoints) {
+            if (lane === edge.fromLane) continue;
+            const anchorX = nodeX(lane, laneExtent);
+            const x = branchJunctionX(edge, laneExtent, lane);
+            const side = Math.sign(x - anchorX);
+            const key = `${row}:${lane}:${side}`;
+            const junction = junctions.get(key) ?? { row, anchorX, side, members: [] };
+            junction.members.push({ node, distance: Math.abs(x - anchorX) });
             junctions.set(key, junction);
         }
     }
 
-    return Array.from(junctions, ([key, { row, side, members }]) => {
+    return Array.from(junctions, ([key, { row, anchorX, side, members }]) => {
         const breaks = [...new Set(members.map(({ distance }) => distance))].sort((a, b) => a - b);
         return (
             <g key={key}>
@@ -302,8 +305,8 @@ const SharedJunctions: React.FC<{
                         node.groups.map((group) => getBranchColor(group, node.edit.status)),
                     ))];
                     const y = nodeY(row);
-                    const x1 = mainX + side * start;
-                    const x2 = mainX + side * end;
+                    const x1 = anchorX + side * start;
+                    const x2 = anchorX + side * end;
                     const dash = 6;
                     return (
                         <g key={end} className={participants.every(({ node }) => isDimmed(node.edit.edit_id)) ? "forge-history-dimmed" : undefined} opacity={focused ? 1 : 0.85}>
@@ -331,7 +334,7 @@ const EditGraphView: React.FC<{
     selectedId: number | null;
     onSelect: (id: number | null) => void;
 }> = ({ graph, target, visible, selectedId, onSelect }) => {
-    const { nodes, edges, laneCount, baseRow, rowColors } = graph;
+    const { nodes, edges, laneExtent, baseRow, rowColors } = graph;
     const viewport = useRef<HTMLDivElement>(null);
     const [previewId, setPreviewId] = useState<number | null>(null);
     const [focusedId, setFocusedId] = useState<number | null>(null);
@@ -342,9 +345,9 @@ const EditGraphView: React.FC<{
     const [zoom, setZoom] = useState(1);
     const zoomAnchor = useRef<{ x: number; y: number } | null>(null);
     const canvas = useRef<HTMLDivElement>(null);
-    const width = graphWidth(laneCount);
+    const width = graphWidth(laneExtent);
     const height = GEO.padY * 2 + (nodes.length + 1) * GEO.rowHeight;
-    const mainX = nodeX(0, laneCount);
+    const mainX = nodeX(0, laneExtent);
     const mainTop = nodeY(0) - GEO.rowHeight / 2 - 6;
     const nodeById = new Map(nodes.map((node) => [node.edit.edit_id, node]));
     const matchingNodes = nodes.filter((node) =>
@@ -559,16 +562,16 @@ const EditGraphView: React.FC<{
                             const child = nodeById.get(edge.fromId);
                             if (!child) return null;
                             const active = edge.fromId === activeId;
-                            const endX = child.isTrunk ? mainX : nodeX(edge.fromLane, laneCount);
+                            const endX = child.isTrunk ? mainX : nodeX(edge.fromLane, laneExtent);
                             return (
                                 <g key={edge.fromId} className={isDimmed(edge.fromId) ? "forge-history-dimmed" : undefined} opacity={active ? 1 : 0.85}>
                                     {child.groups.map((group, index) => {
                                         const offset = (index - (child.groups.length - 1) / 2) * 2.8;
-                                        const path = branchPathsD(edge, laneCount, child.isTrunk, offset);
+                                        const path = branchPathsD(edge, laneExtent, child.isTrunk, offset);
                                         return <path key={group} d={path} fill="none" stroke={getBranchColor(group, child.edit.status)}
                                             strokeWidth={child.groups.length === 1 ? (active ? 3.5 : 2.5) : 2} strokeLinecap="round" strokeLinejoin="round" />;
                                     })}
-                                    <path className="forge-history-edge-hit" d={branchPathsD(edge, laneCount, child.isTrunk)}
+                                    <path className="forge-history-edge-hit" d={branchPathsD(edge, laneExtent, child.isTrunk)}
                                         fill="none" stroke="transparent" strokeWidth={14} role="button" tabIndex={0}
                                         aria-pressed={edge.fromId === selectedId}
                                         aria-label={`Гілка правки #${edge.fromId} · ${child.edit.author?.username ?? ''}`}
@@ -581,7 +584,7 @@ const EditGraphView: React.FC<{
                                         }} />
                                     {active && (
                                         <g pointerEvents="none">
-                                            <circle cx={mainX} cy={nodeY(edge.toRow)} r={edge.parent === 'base' ? GEO.nodeRadius + 2 : 7} fill="none" stroke="var(--foreground)" />
+                                            <circle cx={nodeX(edge.toLane, laneExtent)} cy={nodeY(edge.toRow)} r={edge.parent === 'base' ? GEO.nodeRadius + 2 : 7} fill="none" stroke="var(--foreground)" />
                                             <circle cx={endX} cy={nodeY(edge.fromRow)} r={8} fill="none" stroke="var(--foreground)" />
                                         </g>
                                     )}
@@ -599,14 +602,14 @@ const EditGraphView: React.FC<{
                         <span key={node.row} title={getStatusLabel(node.edit.status)}
                             className={cn('forge-history-stop', isDimmed(node.edit.edit_id) && 'forge-history-dimmed',
                                 STATUS_TEXT_CLASSES[node.edit.status] ?? 'forge-history-closed')}
-                            style={{ left: nodeX(node.lane, laneCount), top: nodeY(node.row),
+                            style={{ left: nodeX(node.lane, laneExtent), top: nodeY(node.row),
                                 borderColor: STATUS_BADGE_COLORS[node.edit.status] }}>
                             <StatusIcon status={node.edit.status} className="forge-history-stop-icon" />
                         </span>
                     ))}
-                    <BaseNodeView row={baseRow} laneCount={laneCount} href={`/${contentSegment}/${target.slug}`} />
+                    <BaseNodeView row={baseRow} laneExtent={laneExtent} href={`/${contentSegment}/${target.slug}`} />
                     {nodes.map((node) => (
-                        <EditNodeView key={node.edit.edit_id} node={node} laneCount={laneCount}
+                        <EditNodeView key={node.edit.edit_id} node={node} laneExtent={laneExtent}
                             dimmed={isDimmed(node.edit.edit_id)} selected={node.edit.edit_id === selectedId} onSelect={() => toggleSelection(node.edit.edit_id)}
                             onPreview={setPreviewId} onFocusNode={setFocusedId} />
                     ))}
@@ -617,8 +620,8 @@ const EditGraphView: React.FC<{
                     {graph.presentGroups.map((group) => (
                         <button key={group} type="button" className="forge-history-legend-item" aria-pressed={groupFilter.includes(group)}
                             onClick={() => { setGroupFilter((current) => current.includes(group) ? current.filter((value) => value !== group) : [...current, group]); setPreviewId(null); setFocusedId(null); }}>
-                            <span className="forge-history-swatch" style={{ background: GROUP_COLORS[group] }} />
-                            {GROUP_LABELS[group]}
+                            <span className="forge-history-swatch" style={{ background: getGroupColor(group) }} />
+                            {getGroupLabel(group)}
                         </button>
                     ))}
                 </div>

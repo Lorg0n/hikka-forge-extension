@@ -1,27 +1,61 @@
 import type { EditListItem } from "@/services/editService";
 
-export type FieldGroup = "title" | "synopsis" | "synonyms" | "other";
+type BaseFieldGroup = "title" | "synopsis" | "synonyms" | "other";
+export type FieldGroup = BaseFieldGroup | `synopsis:${string}`;
 
 /** Virtual root of the main line: the initial content state (user 0). */
 export const BASE_ID = -1;
 
-export const GROUP_ORDER: FieldGroup[] = ["title", "synopsis", "synonyms", "other"];
+const GROUP_ORDER: BaseFieldGroup[] = ["title", "synopsis", "synonyms", "other"];
 
-export const GROUP_LABELS: Record<FieldGroup, string> = {
+const GROUP_LABELS: Record<BaseFieldGroup, string> = {
 	title: "Назва",
 	synopsis: "Опис",
 	synonyms: "Синоніми",
 	other: "Інше",
 };
 
-export const GROUP_COLORS: Record<FieldGroup, string> = {
+const GROUP_COLORS: Record<BaseFieldGroup, string> = {
 	title: "#60a5fa",
 	synopsis: "#4ade80",
 	synonyms: "#c084fc",
 	other: "#f472b6",
 };
 
-const FIELD_GROUP_BY_FIELD: Record<string, FieldGroup> = {
+const SYNOPSIS_COLORS: Readonly<Record<string, string>> = {
+	ua: "#4ade80",
+	en: "#fbbf24",
+	ja: "#22d3ee",
+};
+
+const isLocalizedSynopsis = (group: FieldGroup): group is `synopsis:${string}` =>
+	group.startsWith("synopsis:");
+
+export const getGroupLabel = (group: FieldGroup): string =>
+	isLocalizedSynopsis(group) ? `Опис ${group.slice("synopsis:".length).toUpperCase()}` : GROUP_LABELS[group];
+
+export const getGroupColor = (group: FieldGroup): string => {
+	if (!isLocalizedSynopsis(group)) return GROUP_COLORS[group];
+	const language = group.slice("synopsis:".length);
+	if (Object.prototype.hasOwnProperty.call(SYNOPSIS_COLORS, language)) return SYNOPSIS_COLORS[language];
+
+	// Keep the color stable when the same language appears in other graphs.
+	let hash = 0;
+	for (const character of language) {
+		hash = (Math.imul(hash, 31) + character.charCodeAt(0)) >>> 0;
+	}
+	return `hsl(${hash % 360} 75% 65%)`;
+};
+
+const groupOrder = (group: FieldGroup): number =>
+	GROUP_ORDER.indexOf(isLocalizedSynopsis(group) ? "synopsis" : group);
+
+const sortGroups = (groups: Iterable<FieldGroup>): FieldGroup[] =>
+	[...new Set(groups)].sort((a, b) => groupOrder(a) - groupOrder(b) || a.localeCompare(b));
+
+const FIELD_GROUP_BY_FIELD: Record<string, BaseFieldGroup> = {
+	synopsis: "synopsis",
+	description: "synopsis",
 	title_ua: "title",
 	title_en: "title",
 	title_ja: "title",
@@ -30,15 +64,17 @@ const FIELD_GROUP_BY_FIELD: Record<string, FieldGroup> = {
 	name_en: "title",
 	name_ja: "title",
 	name_native: "title",
-	synopsis_ua: "synopsis",
-	synopsis_en: "synopsis",
-	description_ua: "synopsis",
-	description_en: "synopsis",
 	synonyms: "synonyms",
 };
 
-export const getFieldGroup = (field: string): FieldGroup =>
-	FIELD_GROUP_BY_FIELD[field] ?? "other";
+export const getFieldGroup = (field: string): FieldGroup => {
+	const language = /^(?:synopsis|description)_([a-z]{2,3}(?:[-_][a-z0-9]{2,8})*)$/i.exec(field)?.[1];
+	if (language) {
+		const normalized = language.toLowerCase().replace(/_/g, "-");
+		return `synopsis:${normalized === "uk" ? "ua" : normalized}`;
+	}
+	return FIELD_GROUP_BY_FIELD[field] ?? "other";
+};
 
 export interface EditGraphNode {
 	edit: EditListItem;
@@ -46,7 +82,6 @@ export interface EditGraphNode {
 	fields: string[];
 	/** Field groups this edit touches, in canonical order. */
 	groups: FieldGroup[];
-	primaryGroup: FieldGroup;
 	/**
 	 * Inferred ancestors, newest first; BASE_ID means the initial state.
 	 */
@@ -67,9 +102,10 @@ export interface EditGraphEdge {
 	/** Parent (older) node or BASE_ID. */
 	toId: number;
 	fromLane: number;
+	toLane: number;
 	fromRow: number;
 	toRow: number;
-	/** Where the branch starts: the parent's row on main, or the base node. */
+	/** Whether the branch starts at a previous edit or the initial state. */
 	parent: "node" | "base";
 }
 
@@ -77,7 +113,7 @@ export interface EditGraph {
 	/** Newest first, matching row order. */
 	nodes: EditGraphNode[];
 	edges: EditGraphEdge[];
-	laneCount: number;
+	laneExtent: number;
 	/** Row index of the virtual base node (below the oldest edit). */
 	baseRow: number;
 	/** Branch colors through each row's dot on main (merged own end + children starts); empty rows get no dot. */
@@ -90,7 +126,7 @@ export interface EditGraph {
 export const GEO = {
 	nodeSize: 34,
 	nodeRadius: 17,
-	laneWidth: 56,
+	laneWidth: 80,
 	rowHeight: 64,
 	padX: 28,
 	padY: 32,
@@ -98,20 +134,16 @@ export const GEO = {
 	dotRadius: 4,
 } as const;
 
-/**
- * Lanes alternate around the centered main line: lane 0 is Main itself,
- * odd lanes sit to its right, even lanes to its left, each further out.
- */
-export const laneCell = (lane: number): number =>
-	lane === 0 ? 0 : lane % 2 === 1 ? (lane + 1) / 2 : -(lane / 2);
+/** Preferred category lanes alternate around main. */
+const categoryLane = (index: number): number =>
+	index % 2 === 0 ? index / 2 + 1 : -(index + 1) / 2;
 
-export const maxCell = (laneCount: number): number => Math.ceil((laneCount - 1) / 2);
+export const graphWidth = (laneExtent: number): number =>
+	GEO.padX * 2 + (2 * laneExtent + 1) * GEO.laneWidth;
 
-export const graphWidth = (laneCount: number): number =>
-	GEO.padX * 2 + (2 * maxCell(laneCount) + 1) * GEO.laneWidth;
-
-export const nodeX = (lane: number, laneCount: number): number =>
-	GEO.padX + (laneCell(lane) + maxCell(laneCount)) * GEO.laneWidth + GEO.laneWidth / 2;
+/** A lane is a signed distance from main, measured in lane widths. */
+export const nodeX = (lane: number, laneExtent: number): number =>
+	GEO.padX + (lane + laneExtent) * GEO.laneWidth + GEO.laneWidth / 2;
 
 export const nodeY = (row: number): number =>
 	GEO.padY + row * GEO.rowHeight + GEO.rowHeight / 2;
@@ -153,15 +185,9 @@ interface PreparedEdit {
 
 /**
  * Infers line ancestry from before/after snapshots. For every field an edit
- * touches, the parent is resolved in three steps:
- *
- * 1. Value match — the newest earlier edit whose `after` equals this edit's
- *    `before` on that field. The author clearly based the edit on that result.
- * 2. Sibling inherit — an earlier edit shares the same `before` base value,
- *    so this edit is a parallel branch of it and inherits its parent.
- * 3. Temporal fallback — no listed edit produced or shared this base value
- *    (stale or drifted snapshots); approximate with the newest earlier edit
- *    touching the field.
+ * touches, use the newest earlier edit that produced its before value.
+ * Edits with the same before value inherit a shared source. If neither
+ * snapshot supports a dependency, the branch starts at the initial state.
  *
  * The newest inferred parent drives the branch. The panel retains the
  * sources of individual fields for edits that span multiple versions. The
@@ -198,7 +224,6 @@ const inferParents = (
 
 		const before = item.edit.before ?? {};
 		let result: number | null = null;
-		let inheritedBase = false;
 
 		if (field in before) {
 			const itemIndex = indexById.get(item.edit.edit_id) ?? 0;
@@ -209,7 +234,8 @@ const inferParents = (
 			// 1. Value match, newest first.
 			for (const candidate of candidates) {
 				const after = candidate.edit.after ?? {};
-				if (field in after && valueEquals(after[field], before[field])) {
+				if (field in after && valueEquals(after[field], before[field]) &&
+					!valueEquals(candidate.edit.before?.[field], after[field])) {
 					result = candidate.edit.edit_id;
 					break;
 				}
@@ -221,15 +247,9 @@ const inferParents = (
 					const candidateBefore = candidate.edit.before ?? {};
 					if (field in candidateBefore && valueEquals(candidateBefore[field], before[field])) {
 						result = resolveFieldParent(candidate, field);
-						inheritedBase = true;
 						break;
 					}
 				}
-			}
-
-			// 3. Temporal approximation.
-			if (result === null && !inheritedBase && candidates.length > 0) {
-				result = candidates[0].edit.edit_id;
 			}
 		}
 
@@ -260,25 +280,28 @@ const inferParents = (
 };
 
 /** Point where a branch leaves the shared horizontal run. */
-export const branchJunctionX = (edge: EditGraphEdge, laneCount: number): number => {
-	const mainX = nodeX(0, laneCount);
-	const laneX = nodeX(edge.fromLane, laneCount);
-	return laneX - Math.sign(laneX - mainX) * GEO.cornerRadius;
+export const branchJunctionX = (edge: EditGraphEdge, laneExtent: number, anchorLane: number): number => {
+	const anchorX = nodeX(anchorLane, laneExtent);
+	const laneX = nodeX(edge.fromLane, laneExtent);
+	return laneX - Math.sign(laneX - anchorX) * GEO.cornerRadius;
 };
 
 export const branchPathsD = (
 	edge: EditGraphEdge,
-	laneCount: number,
+	laneExtent: number,
 	merged: boolean,
 	offset = 0,
 ): string => {
-	const laneX = nodeX(edge.fromLane, laneCount) + offset;
-	const jointX = branchJunctionX(edge, laneCount);
+	const laneX = nodeX(edge.fromLane, laneExtent) + offset;
+	const startX = branchJunctionX(edge, laneExtent, edge.toLane);
+	const endX = branchJunctionX(edge, laneExtent, 0);
 	const startY = nodeY(edge.toRow);
 	const endY = nodeY(edge.fromRow);
-	const start = `M ${jointX} ${startY} Q ${laneX} ${startY} ${laneX} ${startY - GEO.cornerRadius}`;
+	const start = edge.fromLane === edge.toLane
+		? `M ${nodeX(edge.toLane, laneExtent)} ${startY}`
+		: `M ${startX} ${startY} Q ${laneX} ${startY} ${laneX} ${startY - GEO.cornerRadius}`;
 	const end = merged
-		? `L ${laneX} ${endY + GEO.cornerRadius} Q ${laneX} ${endY} ${jointX} ${endY}`
+		? `L ${laneX} ${endY + GEO.cornerRadius} Q ${laneX} ${endY} ${endX} ${endY}`
 		: `L ${laneX} ${endY}`;
 	return `${start} ${end}`;
 };
@@ -303,21 +326,17 @@ export const buildEditGraph = (edits: EditListItem[]): EditGraph => {
 	);
 
 	const isTrunk = (edit: EditListItem): boolean => edit.status === "accepted";
-	// Every edit forks from somewhere — accepted edits included: their fork
-	// starts at the main line where the parent state was merged in.
+	// Accepted edits end on main. Other edits end on their own lanes.
 	const parents = inferParents(prepared, prepared);
 
 	const baseRow = prepared.length;
 	const nodes: EditGraphNode[] = prepared.map((item, row) => {
-		const groups = GROUP_ORDER.filter((group) =>
-			item.fields.some((field) => getFieldGroup(field) === group),
-		);
+		const groups = sortGroups(item.fields.map(getFieldGroup));
 		const effectiveGroups = groups.length > 0 ? groups : (["other"] as FieldGroup[]);
 		return {
 			edit: item.edit,
 			fields: item.fields,
 			groups: effectiveGroups,
-			primaryGroup: effectiveGroups[0],
 			parentIds: parents.get(item.edit.edit_id)?.parentIds ?? [],
 			fieldParents: parents.get(item.edit.edit_id)?.fieldParents ?? {},
 			isTrunk: isTrunk(item.edit),
@@ -344,56 +363,50 @@ export const buildEditGraph = (edits: EditListItem[]): EditGraph => {
 	const rowById = new Map(nodes.map((node) => [node.edit.edit_id, node.row]));
 	const nodeById = new Map(nodes.map((node) => [node.edit.edit_id, node]));
 
-	/**
-	 * Git-style lane packing. Every side branch exclusively owns its lane for
-	 * the rows it spans (child row up to its oldest parent row), so branch
-	 * lines never cross unrelated nodes. Same-group branches prefer the lane
-	 * their group used last, keeping types visually clustered when space allows.
-	 */
-	const laneIntervals: LaneInterval[][] = [[]]; // lane 0 is the main line
-	const groupLastLane = new Map<FieldGroup, number>();
+	const presentGroups = sortGroups(nodes.flatMap((node) => node.groups));
+	const categoryLanes = new Map(presentGroups.map((group, index) => [group, categoryLane(index)]));
+	const laneIntervals = new Map<number, LaneInterval[]>();
+	let laneExtent = Math.ceil(presentGroups.length / 2);
 
-	for (const node of nodes) {
-		const parentRows = node.parentIds.map((id) =>
-			id === BASE_ID ? baseRow : (rowById.get(id) ?? baseRow),
-		);
-		const interval: LaneInterval = {
-			start: node.row,
-			end: Math.max(...parentRows),
-		};
-		const isFree = (lane: number): boolean =>
-			(laneIntervals[lane] ?? []).every((taken) => !overlaps(taken, interval));
-
-		let chosen = -1;
-		const preferred = groupLastLane.get(node.primaryGroup);
-		if (preferred !== undefined && preferred >= 1 && isFree(preferred)) {
-			chosen = preferred;
-		}
-		if (chosen === -1) {
-			for (let lane = 1; lane < laneIntervals.length; lane += 1) {
-				if (isFree(lane)) {
-					chosen = lane;
-					break;
-				}
+	// Give single-category edits first choice of their category lanes.
+	const laneOrder = [
+		...nodes.filter((node) => node.groups.length === 1),
+		...nodes.filter((node) => node.groups.length > 1),
+	];
+	for (const node of laneOrder) {
+		const interval: LaneInterval = { start: node.row, end: rowById.get(node.parentIds[0]) ?? baseRow };
+		const anchors = node.groups.map((group) => categoryLanes.get(group)!);
+		const min = Math.min(...anchors);
+		const max = Math.max(...anchors);
+		const center = (min + max) / 2;
+		const mixed = anchors.length > 1;
+		const step = mixed ? 0.5 : 1;
+		const candidates: number[] = [];
+		// Include spare lanes beyond the occupied area so every edit has a slot.
+		for (let lane = -laneExtent - 1; lane <= laneExtent + 1; lane += step) {
+			if (lane !== 0 && (laneIntervals.get(lane) ?? []).every((taken) => !overlaps(taken, interval))) {
+				candidates.push(lane);
 			}
 		}
-		if (chosen === -1) {
-			chosen = laneIntervals.length;
-			laneIntervals.push([]);
-		}
+		const inside = (lane: number) => lane > min && lane < max;
+		candidates.sort((a, b) =>
+			Number(inside(b)) - Number(inside(a)) ||
+			Math.abs(a - center) - Math.abs(b - center) ||
+			Math.abs(a) - Math.abs(b) ||
+			b - a,
+		);
 
-		node.lane = chosen;
-		laneIntervals[chosen].push(interval);
-		groupLastLane.set(node.primaryGroup, chosen);
+		node.lane = candidates[0];
+		const intervals = laneIntervals.get(node.lane) ?? [];
+		intervals.push(interval);
+		laneIntervals.set(node.lane, intervals);
+		laneExtent = Math.max(laneExtent, Math.ceil(Math.abs(node.lane)));
 	}
-
-	const laneCount = Math.max(1, laneIntervals.length);
 
 	const edges: EditGraphEdge[] = [];
 	for (const node of nodes) {
 		// Exactly one branch per edit (parentIds was truncated to the primary
-		// parent above). The branch starts on main at the parent's row center,
-		// or at the base node for branches from the initial state.
+		// parent above). Start at the parent's endpoint.
 		const parentId = node.parentIds[0];
 		if (parentId === undefined) continue;
 		const parentNode = parentId === BASE_ID ? undefined : nodeById.get(parentId);
@@ -403,6 +416,7 @@ export const buildEditGraph = (edits: EditListItem[]): EditGraph => {
 			fromId: node.edit.edit_id,
 			toId: parentId,
 			fromLane: node.lane,
+			toLane: parentNode && !parentNode.isTrunk ? parentNode.lane : 0,
 			fromRow: node.row,
 			toRow,
 			parent: parentKind,
@@ -421,24 +435,32 @@ export const buildEditGraph = (edits: EditListItem[]): EditGraph => {
 	}
 
 	// Keep avatars clear of neighboring shared runs and their elbows.
-	const mainX = nodeX(0, laneCount);
-	const connectors: { id: number; laneX: number; rowY: number }[] = [];
+	const mainX = nodeX(0, laneExtent);
+	const connectors: { id: number; laneX: number; anchorX: number; rowY: number }[] = [];
 	for (const edge of edges) {
-		const laneX = nodeX(edge.fromLane, laneCount);
-		connectors.push({ id: edge.fromId, laneX, rowY: nodeY(edge.toRow) });
+		const laneX = nodeX(edge.fromLane, laneExtent);
+		if (edge.fromLane !== edge.toLane) {
+			connectors.push({ id: edge.fromId, laneX, anchorX: nodeX(edge.toLane, laneExtent), rowY: nodeY(edge.toRow) });
+		}
 		if (nodeById.get(edge.fromId)?.isTrunk) {
-			connectors.push({ id: edge.fromId, laneX, rowY: nodeY(edge.fromRow) });
+			connectors.push({ id: edge.fromId, laneX, anchorX: mainX, rowY: nodeY(edge.fromRow) });
 		}
 	}
 	const crossesConnector = (id: number, x: number, y: number): boolean =>
-		connectors.some(({ id: edgeId, laneX, rowY }) =>
+		connectors.some(({ id: edgeId, laneX, anchorX, rowY }) =>
 			edgeId !== id &&
 			Math.abs(y - rowY) < GEO.nodeRadius + 3 &&
-			x >= Math.min(mainX, laneX) && x <= Math.max(mainX, laneX),
+			x >= Math.min(anchorX, laneX) && x <= Math.max(anchorX, laneX),
 		);
 	for (const node of nodes) {
-		const laneX = nodeX(node.lane, laneCount);
-		if (!crossesConnector(node.edit.edit_id, laneX, node.avatarY)) continue;
+		const laneX = nodeX(node.lane, laneExtent);
+		const collidesWithAvatar = (y: number): boolean =>
+			nodes.some((other) =>
+				other !== node &&
+				Math.hypot(nodeX(other.lane, laneExtent) - laneX, other.avatarY - y) <
+					2 * GEO.nodeRadius + 2,
+			);
+		if (!crossesConnector(node.edit.edit_id, laneX, node.avatarY) && !collidesWithAvatar(node.avatarY)) continue;
 		const parentId = node.parentIds[0];
 		const parentRow =
 			parentId === undefined || parentId === BASE_ID
@@ -452,20 +474,14 @@ export const buildEditGraph = (edits: EditListItem[]): EditGraph => {
 		// on the same lane (child of a not-merged parent packed onto it).
 		const minY = endY + GEO.nodeRadius + GEO.dotRadius + 4;
 		const maxY = startY - GEO.nodeRadius - GEO.dotRadius - 2;
-		for (let step = 1; step <= 20; step += 1) {
-			const offset = (20 + 28 * Math.floor((step - 1) / 2)) * (step % 2 === 1 ? 1 : -1);
+		for (let step = 1; step <= 48; step += 1) {
+			const offset = 8 * Math.ceil(step / 2) * (step % 2 === 1 ? 1 : -1);
 			const candidate = mid + offset;
 			if (candidate < minY || candidate > maxY) {
 				continue;
 			}
 			if (crossesConnector(node.edit.edit_id, laneX, candidate)) continue;
-			const collides = nodes.some(
-				(other) =>
-					other !== node &&
-					Math.hypot(nodeX(other.lane, laneCount) - laneX, other.avatarY - candidate) <
-						2 * GEO.nodeRadius + 2,
-			);
-			if (collides) continue;
+			if (collidesWithAvatar(candidate)) continue;
 			node.avatarY = candidate;
 			break;
 		}
@@ -474,7 +490,7 @@ export const buildEditGraph = (edits: EditListItem[]): EditGraph => {
 	// Dot colors per row on main: the starts of the row edit's children plus
 	// the row edit's own end — but only when that end actually reaches main
 	// (merged edits). A stopped branch ends on its own lane, so its row gets
-	// no main dot unless a child starts there. Shared points get a
+	// no main dot. Shared points get a
 	// multicolor conic dot; rows with no colors get no dot at all.
 	const rowColors: FieldGroup[][] = Array.from({ length: baseRow }, () => []);
 	for (const node of nodes) {
@@ -482,17 +498,13 @@ export const buildEditGraph = (edits: EditListItem[]): EditGraph => {
 	}
 	for (const edge of edges) {
 		const child = nodeById.get(edge.fromId);
-		if (edge.parent === "node" && child) rowColors[edge.toRow].push(...child.groups);
+		if (edge.parent === "node" && edge.toLane === 0 && child) rowColors[edge.toRow].push(...child.groups);
 	}
-
-	const presentGroups = GROUP_ORDER.filter((group) =>
-		nodes.some((node) => node.groups.includes(group)),
-	);
 
 	return {
 		nodes,
 		edges,
-		laneCount,
+		laneExtent,
 		baseRow,
 		rowColors,
 		presentGroups,

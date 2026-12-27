@@ -81,11 +81,14 @@
 .forge-history-field { @apply rounded border border-border px-2 py-0.5 text-xs; }
 .forge-history-sources { @apply mt-1 space-y-1; }
 .forge-history-source-link { @apply underline; }
-.forge-history-panel { @apply flex h-full min-h-0 flex-col gap-2 pb-3; }
+.forge-history-panel {
+    @apply flex h-full min-h-0 flex-col gap-2 pb-3;
+    --forge-history-denied-color: #ef4444;
+}
 .forge-history-loading { @apply flex h-48 flex-col items-center justify-center gap-3 text-sm text-muted-foreground; }
 .forge-history-loader { @apply size-6 animate-spin; }
 .forge-history-error { @apply flex h-48 flex-col items-center justify-center gap-3 text-sm; }
-.forge-history-denied { @apply text-destructive; }
+.forge-history-denied { color: var(--forge-history-denied-color); }
 .forge-history-empty { @apply py-12 text-center text-sm text-muted-foreground; }
 /* The history panel sits outside the extension's shadow root. */
 .forge-history-tabs {

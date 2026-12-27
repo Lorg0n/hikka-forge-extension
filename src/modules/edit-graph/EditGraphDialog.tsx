@@ -16,10 +16,10 @@ import {
     GROUP_COLORS,
     GROUP_LABELS,
     buildEditGraph,
+    branchPathsD,
     graphWidth,
     nodeX,
     nodeY,
-    routePathD,
     type EditGraph,
     type EditGraphNode,
     type FieldGroup,
@@ -169,9 +169,9 @@ const ringBackground = (groups: FieldGroup[]): string => {
 };
 
 const EditNodeView: React.FC<{ node: EditGraphNode; laneCount: number }> = ({ node, laneCount }) => {
-    const { edit, groups, lane, row, isTrunk } = node;
+    const { edit, groups, lane, isTrunk } = node;
     const x = nodeX(lane, laneCount);
-    const y = nodeY(row);
+    const y = node.avatarY;
     const r = GEO.nodeRadius;
     const author = edit.author;
     const statusLabel = getStatusLabel(edit.status);
@@ -251,15 +251,16 @@ const BaseNodeView: React.FC<{ row: number; laneCount: number; href: string }> =
 };
 
 const EditGraphView: React.FC<{ graph: EditGraph; target: EditGraphTarget }> = ({ graph, target }) => {
-    const { nodes, edges, laneCount, baseRow, sideTipIds } = graph;
+    const { nodes, edges, laneCount, baseRow, rowColors } = graph;
     const r = GEO.nodeRadius;
     const width = graphWidth(laneCount);
     const height = GEO.padY * 2 + (nodes.length + 1) * GEO.rowHeight;
     const x0 = nodeX(0, laneCount);
+    /** Solid part of the main line reaches above the topmost possible dot. */
+    const mainTop = nodeY(0) - GEO.rowHeight / 2 - 6;
+    const nodeById = new Map(nodes.map((node) => [node.edit.edit_id, node]));
 
-    const segment = GEO.stubSegment;
     const contentSegment = CONTENT_TYPE_TO_SEGMENT[target.contentType] ?? target.contentType;
-    const acceptedNodes = nodes.filter((node) => node.isTrunk);
 
     return (
         <div className="max-h-[62vh] overflow-auto rounded-lg border border-border bg-muted/20">
@@ -275,108 +276,112 @@ const EditGraphView: React.FC<{ graph: EditGraph; target: EditGraphTarget }> = (
                         x1={x0}
                         y1={nodeY(baseRow) - r}
                         x2={x0}
-                        y2={GEO.padY + 24}
+                        y2={mainTop}
                         stroke="var(--muted-foreground)"
                         strokeOpacity={0.45}
                         strokeWidth={3}
                         strokeLinecap="round"
                     />
-                    <FadeLine x={x0} fromY={GEO.padY + 24} toY={GEO.padY * 0.3} color="var(--muted-foreground)" width={3} />
+                    <FadeLine x={x0} fromY={mainTop} toY={GEO.padY * 0.3} color="var(--muted-foreground)" width={3} />
 
-                    {/* Merges: every accepted edit flows back into the main line
-                        at its own point, curving into the line GitHub-style. */}
-                    {acceptedNodes.map((node) => {
-                        const y = nodeY(node.row);
-                        const color = GROUP_COLORS[node.primaryGroup];
-                        const nx = nodeX(node.lane, laneCount);
-                        const sign = x0 > nx ? 1 : -1;
-                        const corner = GEO.cornerRadius;
+                    {/* Branches: each edit leaves main at its start point and
+                        climbs its lane, avatar threaded at the vertical
+                        middle. Accepted edits turn back into main at their own
+                        row; not-accepted ones stop on their lane (marked with
+                        a stop dot below). Accepted keep their group color;
+                        not-accepted are 70% gray + 30% group color — the
+                        stroke attribute is the plain-gray fallback for
+                        browsers without color-mix(). */}
+                    {edges.map((edge) => {
+                        const child = nodeById.get(edge.fromId);
+                        if (!child) return null;
+                        const { startD, endD } = branchPathsD(edge, laneCount, child.avatarY, child.isTrunk);
+                        const groupColor = GROUP_COLORS[edge.group];
+                        const color = child.isTrunk ? groupColor : 'var(--muted-foreground)';
+                        const mixed = child.isTrunk
+                            ? undefined
+                            : `color-mix(in srgb, var(--muted-foreground) 70%, ${groupColor} 30%)`;
+                        const opacity = child.isTrunk ? 0.65 : 0.5;
+                        const strokeStyle = mixed ? { stroke: mixed } : undefined;
                         return (
-                            <path
-                                key={`merge-${node.edit.edit_id}`}
-                                d={`M ${nx + sign * r} ${y} L ${x0 - sign * corner} ${y} Q ${x0} ${y} ${x0} ${y - corner}`}
-                                fill="none"
-                                stroke={color}
-                                strokeOpacity={0.65}
-                                strokeWidth={2.5}
-                                strokeLinecap="round"
-                            />
-                        );
-                    })}
-
-                    {edges.map((edge) => (
-                        <path
-                            key={`${edge.fromId}-${edge.toId}`}
-                            d={routePathD(edge, laneCount)}
-                            fill="none"
-                            stroke={edge.primary ? GROUP_COLORS[edge.group] : 'var(--muted-foreground)'}
-                            strokeOpacity={edge.primary ? 0.65 : 0.35}
-                            strokeWidth={edge.primary ? 2.5 : 2}
-                            strokeLinecap="round"
-                            strokeDasharray={edge.primary ? undefined : '5 5'}
-                        />
-                    ))}
-
-                    {/* Branch tips: open branches fade out, closed ones get a cap. */}
-                    {nodes
-                        .filter((node) => !node.isTrunk && sideTipIds.has(node.edit.edit_id))
-                        .map((node) => {
-                            const x = nodeX(node.lane, laneCount);
-                            const y = nodeY(node.row);
-                            const color = GROUP_COLORS[node.primaryGroup];
-                            if (node.edit.status === 'pending') {
-                                return (
-                                    <FadeLine
-                                        key={`tip-${node.edit.edit_id}`}
-                                        x={x}
-                                        fromY={y - r - 2}
-                                        toY={y - r - 2 - segment * GEO.stubSegments}
-                                        color={color}
-                                        segments={GEO.stubSegments}
-                                    />
-                                );
-                            }
-                            return (
-                                <line
-                                    key={`tip-${node.edit.edit_id}`}
-                                    x1={x - 8}
-                                    y1={y - r - 6}
-                                    x2={x + 8}
-                                    y2={y - r - 6}
+                            <g key={`${edge.fromId}-${edge.toId}`}>
+                                <path
+                                    d={startD}
+                                    fill="none"
                                     stroke={color}
+                                    style={strokeStyle}
+                                    strokeOpacity={opacity}
                                     strokeWidth={2.5}
                                     strokeLinecap="round"
                                 />
-                            );
-                        })}
+                                <path
+                                    d={endD}
+                                    fill="none"
+                                    stroke={color}
+                                    style={strokeStyle}
+                                    strokeOpacity={opacity}
+                                    strokeWidth={2.5}
+                                    strokeLinecap="round"
+                                />
+                            </g>
+                        );
+                    })}
 
-                    {/* Dots on top of every line, like beads: merge points and
-                        branch starts, each at its own spot on the main line. */}
-                    {acceptedNodes.map((node) => (
-                        <circle
-                            key={`merge-dot-${node.edit.edit_id}`}
-                            cx={x0}
-                            cy={nodeY(node.row)}
-                            r={GEO.dotRadius}
-                            fill={GROUP_COLORS[node.primaryGroup]}
-                            stroke="var(--background)"
-                            strokeWidth={1.5}
-                        />
-                    ))}
-                    {edges
-                        .filter((edge) => edge.primary && edge.parent !== 'node')
-                        .map((edge) => (
-                            <circle
-                                key={`start-dot-${edge.fromId}-${edge.toId}`}
-                                cx={x0}
-                                cy={nodeY(edge.toRow) + edge.startDy}
-                                r={GEO.dotRadius}
-                                fill={GROUP_COLORS[edge.group]}
-                                stroke="var(--background)"
-                                strokeWidth={1.5}
-                            />
-                        ))}
                 </svg>
+
+                {/* Row dots on main: one per row where a branch actually
+                    touches main (a merged edit's end or a child's start),
+                    small and conic-multicolor when several share the point.
+                    Rows where only a stopped branch ends get no main dot. */}
+                {nodes.map((node) => {
+                    const colors = [...new Set(rowColors[node.row] ?? [])];
+                    if (colors.length === 0) return null;
+                    const background = colors.length === 1
+                        ? GROUP_COLORS[colors[0]]
+                        : `conic-gradient(${colors
+                            .map((c, i) => `${GROUP_COLORS[c]} ${(i * 360) / colors.length}deg ${((i + 1) * 360) / colors.length}deg`)
+                            .join(', ')})`;
+                    return (
+                        <div
+                            key={`dot-${node.edit.edit_id}`}
+                            className="absolute rounded-full"
+                            style={{
+                                left: x0 - GEO.dotRadius,
+                                top: nodeY(node.row) - GEO.dotRadius,
+                                width: GEO.dotRadius * 2,
+                                height: GEO.dotRadius * 2,
+                                background,
+                                boxShadow: '0 0 0 1.5px var(--background)',
+                            }}
+                        />
+                    );
+                })}
+
+                {/* Stop dots: a not-merged branch climbs to its own row center
+                    and just ends there — no turn back to main. The dot marks
+                    the stop, in the same 70/30 gray-group mix as the branch
+                    (backgroundColor is the fallback without color-mix()). */}
+                {edges.map((edge) => {
+                    const child = nodeById.get(edge.fromId);
+                    if (!child || child.isTrunk) return null;
+                    const x = nodeX(edge.fromLane, laneCount);
+                    const y = nodeY(edge.fromRow);
+                    return (
+                        <div
+                            key={`stop-${edge.fromId}`}
+                            className="absolute rounded-full"
+                            style={{
+                                left: x - GEO.dotRadius,
+                                top: y - GEO.dotRadius,
+                                width: GEO.dotRadius * 2,
+                                height: GEO.dotRadius * 2,
+                                backgroundColor: 'var(--muted-foreground)',
+                                background: `color-mix(in srgb, var(--muted-foreground) 70%, ${GROUP_COLORS[edge.group]} 30%)`,
+                                boxShadow: '0 0 0 1.5px var(--background)',
+                            }}
+                        />
+                    );
+                })}
 
                 <BaseNodeView row={baseRow} laneCount={laneCount} href={`/${contentSegment}/${target.slug}`} />
                 {nodes.map((node) => (
@@ -395,11 +400,15 @@ const EditGraphLegend: React.FC<{ groups: FieldGroup[] }> = ({ groups }) => (
         </span>
         <span className="inline-flex items-center gap-1.5">
             <span className="size-2 rounded-full bg-muted-foreground/70" />
-            вливання в Main
+            точка початку/кінця гілки
         </span>
         <span className="inline-flex items-center gap-1.5">
-            <span className="size-2 rounded-full border border-muted-foreground/70" />
-            початок гілки
+            <span className="h-[3px] w-4 rounded-full bg-muted-foreground/70" />
+            гілка влита
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+            <span className="h-[3px] w-4 rounded-full bg-muted-foreground/40" />
+            гілка не влита
         </span>
         {groups.map((group) => (
             <span key={group} className="inline-flex items-center gap-1.5">

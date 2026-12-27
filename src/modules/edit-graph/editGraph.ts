@@ -55,8 +55,10 @@ export interface EditGraphNode {
 	/** Accepted edits live on the main line (lane 0). */
 	isTrunk: boolean;
 	lane: number;
-	/** Row index, 0 is the newest edit. */
+	/** Row index, 0 is the newest edit (row dots and horizontals live here). */
 	row: number;
+	/** Avatar Y — vertical middle of this edit's branch (nudged off row centers). */
+	avatarY: number;
 }
 
 export interface EditGraphEdge {
@@ -68,19 +70,10 @@ export interface EditGraphEdge {
 	toLane: number;
 	fromRow: number;
 	toRow: number;
-	/** Primary forks shape the branch; secondary ones are dashed cross-links. */
-	primary: boolean;
 	/** Group of the child node, used for the edge color. */
 	group: FieldGroup;
-	/**
-	 * Where the fork starts: a side node, the main line at the parent's row
-	 * (accepted parents merge there), or the base node.
-	 */
-	parent: "node" | "spine" | "base";
-	/** Vertical offset (px) of this branch's own start dot on the main line. */
-	startDy: number;
-	/** Vertical offset (px) of the gap crossing for this branch. */
-	gapDy: number;
+	/** Where the branch starts: the parent's row on main, or the base node. */
+	parent: "node" | "base";
 }
 
 export interface EditGraph {
@@ -88,14 +81,10 @@ export interface EditGraph {
 	nodes: EditGraphNode[];
 	edges: EditGraphEdge[];
 	laneCount: number;
-	/** Lane of the main line — always 0, the centered cell. */
-	trunkLane: number;
-	/** Accepted edit ids in row order — the main line. */
-	trunkIds: number[];
 	/** Row index of the virtual base node (below the oldest edit). */
 	baseRow: number;
-	/** Side nodes no other side node builds upon (branch tips). */
-	sideTipIds: Set<number>;
+	/** Branch colors through each row's dot on main (merged own end + children starts); empty rows get no dot. */
+	rowColors: FieldGroup[][];
 	/** Groups present anywhere in the graph (for the legend). */
 	presentGroups: FieldGroup[];
 }
@@ -108,12 +97,8 @@ export const GEO = {
 	rowHeight: 56,
 	padX: 28,
 	padY: 32,
-	stubSegment: 5,
-	stubSegments: 4,
-	cornerRadius: 8,
-	dotRadius: 3.5,
-	/** Dots on the main line sit on this fixed lattice, independent of edit times. */
-	latticeStep: 14,
+	cornerRadius: 14,
+	dotRadius: 4,
 } as const;
 
 /**
@@ -181,9 +166,10 @@ interface PreparedEdit {
  *    (stale or drifted snapshots); approximate with the newest earlier edit
  *    touching the field.
  *
- * Every per-field parent is kept: an edit touching several fields can build
- * on several lines at once. The inference is a heuristic — the API does not
- * store explicit dependencies between edits.
+ * Every per-field parent is computed, but only the newest one is kept as the
+ * edit's single parent link, so each edit has exactly one branch start. The
+ * inference is a heuristic — the API does not store explicit dependencies
+ * between edits.
  */
 const inferParents = (
 	prepared: PreparedEdit[],
@@ -273,65 +259,49 @@ const inferParents = (
 };
 
 /** Route from a parent (older, lower row) to a child (newer, upper row). */
-export interface Route {
-	fromLane: number;
-	fromRow: number;
-	toLane: number;
-	toRow: number;
-	parent: "node" | "spine" | "base";
-	startDy: number;
-	gapDy: number;
-}
-
 /**
- * Node parent: leaves the parent node from its side, runs horizontally along
- * the parent's row (only the parent node exists there — rows are unique per
- * node), then climbs the child's exclusive lane.
+ * One edit = one branch that leaves the main line at its start point — the
+ * parent's row center (or the base node's side edge for branches from
+ * "стан 0") — runs horizontally to the edit's lane and climbs vertically.
+ * The avatar sits at the vertical middle of the climb (avatarY), threaded on
+ * the line — never at a corner or an end.
  *
- * Spine/base parent: starts at this branch's own dot on the main line
- * (startDy), extends along the main line to this branch's gap slot (gapDy),
- * crosses through the inter-row gap — node circles only occupy ±nodeRadius
- * around row centers, so a horizontal inside the gap can never touch a
- * circle on any lane — then climbs the child's exclusive lane.
+ * The end half depends on whether the edit merged into the content:
+ * - merged (accepted): rounded corner + horizontal back to the main line at
+ *   the edit's own row center;
+ * - not merged: the climb simply stops at the edit's own row center — the
+ *   branch never rejoin main, and the renderer marks the stop with a dot.
  *
- * Every vertical ends at the child's TOP edge, so branch lines visibly run
- * through their nodes instead of stopping at them.
+ * Returned as two paths split at the avatar center.
  */
-export const routePathD = (route: Route, laneCount: number): string => {
-	const px = nodeX(route.toLane, laneCount);
-	const py = nodeY(route.toRow);
-	const cx = nodeX(route.fromLane, laneCount);
-	const cy = nodeY(route.fromRow);
-	const r = GEO.nodeRadius;
+export const branchPathsD = (
+	edge: EditGraphEdge,
+	laneCount: number,
+	avatarY: number,
+	merged: boolean,
+): { startD: string; endD: string } => {
+	const x0 = nodeX(0, laneCount);
+	const laneX = nodeX(edge.fromLane, laneCount);
+	const startY = nodeY(edge.toRow);
+	const endY = nodeY(edge.fromRow);
+	const sign = laneX > x0 ? 1 : -1;
 	const corner = GEO.cornerRadius;
-
-	if (route.parent === "node" && route.fromLane === route.toLane) {
-		return `M ${px} ${py - r} L ${cx} ${cy - r}`;
-	}
-
-	if (route.parent === "node") {
-		const sign = cx > px ? 1 : -1;
-		const sx = px + sign * r;
-		return [
-			`M ${sx} ${py}`,
-			`L ${cx - sign * corner} ${py}`,
-			`Q ${cx} ${py} ${cx} ${py - corner}`,
-			`L ${cx} ${cy - r}`,
-		].join(" ");
-	}
-
-	// Spine or base parent: own start dot, extended tick along the main line,
-	// gap crossing, then up the child's lane through the node.
-	const startY = py + route.startDy;
-	const gapY = py + route.gapDy;
-	const sign = cx > px ? 1 : -1;
-	return [
-		`M ${px} ${startY}`,
-		`L ${px} ${gapY}`,
-		`L ${cx - sign * corner} ${gapY}`,
-		`Q ${cx} ${gapY} ${cx} ${gapY - corner}`,
-		`L ${cx} ${cy - r}`,
+	const startX = edge.parent === "base" ? x0 + sign * GEO.nodeRadius : x0;
+	const startD = [
+		`M ${startX} ${startY}`,
+		`L ${laneX - sign * corner} ${startY}`,
+		`Q ${laneX} ${startY} ${laneX} ${startY - corner}`,
+		`L ${laneX} ${avatarY}`,
 	].join(" ");
+	const endD = merged
+		? [
+			`M ${laneX} ${avatarY}`,
+			`L ${laneX} ${endY + corner}`,
+			`Q ${laneX} ${endY} ${laneX - sign * corner} ${endY}`,
+			`L ${x0} ${endY}`,
+		].join(" ")
+		: [`M ${laneX} ${avatarY}`, `L ${laneX} ${endY}`].join(" ");
+	return { startD, endD };
 };
 
 interface LaneInterval {
@@ -373,6 +343,7 @@ export const buildEditGraph = (edits: EditListItem[]): EditGraph => {
 			isTrunk: isTrunk(item.edit),
 			lane: 0,
 			row,
+			avatarY: 0,
 		};
 	});
 
@@ -383,7 +354,13 @@ export const buildEditGraph = (edits: EditListItem[]): EditGraph => {
 		}
 	}
 
-	const trunkIds = nodes.filter((node) => node.isTrunk).map((node) => node.edit.edit_id);
+	// One parent link per edit. Multi-field edits used to keep one link per
+	// inferred parent, and every extra parent on the main line drew its own
+	// line from it — reading as several branch starts for a single edit.
+	for (const node of nodes) {
+		node.parentIds = node.parentIds.slice(0, 1);
+	}
+
 	const rowById = new Map(nodes.map((node) => [node.edit.edit_id, node.row]));
 	const nodeById = new Map(nodes.map((node) => [node.edit.edit_id, node]));
 
@@ -433,93 +410,118 @@ export const buildEditGraph = (edits: EditListItem[]): EditGraph => {
 	const laneCount = Math.max(1, laneIntervals.length);
 
 	const edges: EditGraphEdge[] = [];
-	const sideTipIds = new Set(
-		nodes.filter((node) => !node.isTrunk).map((node) => node.edit.edit_id),
-	);
 	for (const node of nodes) {
-		node.parentIds.forEach((parentId, index) => {
-			const parentNode = parentId === BASE_ID ? undefined : nodeById.get(parentId);
-			// Accepted parents merge into the main line at their row, so children
-			// fork from that merge point on the spine; other parents fork from
-			// their own node; parentless edits fork from the base node.
-			const parentKind: EditGraphEdge["parent"] =
-				parentId === BASE_ID
-					? "base"
-					: parentNode?.isTrunk
-						? "spine"
-						: "node";
-			const toLane = parentKind === "node" ? (parentNode?.lane ?? 0) : 0;
-			const toRow =
-				parentId === BASE_ID ? baseRow : (parentNode?.row ?? baseRow);
-			if (parentKind === "node" && parentId !== BASE_ID) sideTipIds.delete(parentId);
-			edges.push({
-				fromId: node.edit.edit_id,
-				toId: parentId,
-				fromLane: node.lane,
-				toLane,
-				fromRow: node.row,
-				toRow,
-				primary: index === 0,
-				group: node.primaryGroup,
-				parent: parentKind,
-				startDy: 0,
-				gapDy: 0,
-			});
+		// Exactly one branch per edit (parentIds was truncated to the primary
+		// parent above). The branch starts on main at the parent's row center,
+		// or at the base node for branches from the initial state.
+		const parentId = node.parentIds[0];
+		if (parentId === undefined) continue;
+		const parentNode = parentId === BASE_ID ? undefined : nodeById.get(parentId);
+		const parentKind: EditGraphEdge["parent"] = parentId === BASE_ID ? "base" : "node";
+		const toLane = parentKind === "node" ? (parentNode?.lane ?? 0) : 0;
+		const toRow = parentId === BASE_ID ? baseRow : (parentNode?.row ?? baseRow);
+		edges.push({
+			fromId: node.edit.edit_id,
+			toId: parentId,
+			fromLane: node.lane,
+			toLane,
+			fromRow: node.row,
+			toRow,
+			group: node.primaryGroup,
+			parent: parentKind,
 		});
 	}
 
-	/**
-	 * Every branch that starts on the main line gets its own start dot on a
-	 * fixed lattice (rowHeight / 4), so dot spacing is perfectly even and does
-	 * not depend on when edits happened. Merge dots already sit on lattice
-	 * points (row centers); start dots take the nearest free lattice point and
-	 * march upward on collisions — longer queues simply extend along the line.
-	 * Gap crossings keep four slots inside the inter-row gap; dashed secondary
-	 * links start at the parent row itself.
-	 */
-	const gapGroups = new Map<number, number>();
+	// Avatar Y: the exact vertical middle of the branch (between the edit's
+	// own row and its parent's row).
+	for (const node of nodes) {
+		const parentId = node.parentIds[0];
+		const parentRow =
+			parentId === undefined || parentId === BASE_ID
+				? baseRow
+				: (rowById.get(parentId) ?? baseRow);
+		node.avatarY = (nodeY(node.row) + nodeY(parentRow)) / 2;
+	}
+
+	// Horizontals only ever run at row centers. An avatar sitting exactly on a
+	// row center can be crossed by a foreign horizontal spanning its lane, so
+	// nudge only those avatars by the minimum clearance to the nearest safe Y
+	// inside their own branch span (any off-row-center Y is safe, because
+	// horizontals exist only at row centers). Only merged branches run an end
+	// horizontal back to main — stopped branches just end on their lane.
+	const x0 = nodeX(0, laneCount);
+	const horizontals: { y: number; x1: number; x2: number }[] = [];
 	for (const edge of edges) {
-		if (edge.parent === "node") continue;
-		if (!edge.primary) {
-			edge.gapDy = -GEO.rowHeight / 2;
-			continue;
+		const laneX = nodeX(edge.fromLane, laneCount);
+		const sign = laneX > x0 ? 1 : -1;
+		const startX = edge.parent === "base" ? x0 + sign * GEO.nodeRadius : x0;
+		horizontals.push({
+			y: nodeY(edge.toRow),
+			x1: Math.min(startX, laneX),
+			x2: Math.max(startX, laneX),
+		});
+		if (nodeById.get(edge.fromId)?.isTrunk) {
+			horizontals.push({
+				y: nodeY(edge.fromRow),
+				x1: Math.min(x0, laneX),
+				x2: Math.max(x0, laneX),
+			});
 		}
-		const slot = gapGroups.get(edge.toRow) ?? 0;
-		gapGroups.set(edge.toRow, slot + 1);
-		edge.gapDy = -(21 + (slot % 4) * 5);
+	}
+	const crossesHorizontal = (laneX: number, y: number): boolean =>
+		horizontals.some(
+			(h) =>
+				h.y === y &&
+				h.x1 < laneX + GEO.nodeRadius + 2 &&
+				h.x2 > laneX - GEO.nodeRadius - 2,
+		);
+	for (const node of nodes) {
+		const laneX = nodeX(node.lane, laneCount);
+		if (!crossesHorizontal(laneX, node.avatarY)) continue;
+		const parentId = node.parentIds[0];
+		const parentRow =
+			parentId === undefined || parentId === BASE_ID
+				? baseRow
+				: (rowById.get(parentId) ?? baseRow);
+		const endY = nodeY(node.row);
+		const startY = nodeY(parentRow);
+		const mid = node.avatarY;
+		// Bounds also clear stop dots: a stopped branch ends with a dot at its
+		// row center, and a foreign stop dot can sit at this branch's start row
+		// on the same lane (child of a not-merged parent packed onto it).
+		const minY = endY + GEO.nodeRadius + GEO.dotRadius + 4;
+		const maxY = startY - GEO.nodeRadius - GEO.dotRadius - 2;
+		for (let step = 1; step <= 20; step += 1) {
+			const offset = (20 + 28 * Math.floor((step - 1) / 2)) * (step % 2 === 1 ? 1 : -1);
+			const candidate = mid + offset;
+			if (candidate < minY || candidate > maxY) {
+				continue;
+			}
+			if (crossesHorizontal(laneX, candidate)) continue;
+			const collides = nodes.some(
+				(other) =>
+					other !== node &&
+					Math.hypot(nodeX(other.lane, laneCount) - laneX, other.avatarY - candidate) <
+						2 * GEO.nodeRadius + 2,
+			);
+			if (collides) continue;
+			node.avatarY = candidate;
+			break;
+		}
 	}
 
-	const anchorY = nodeY(0);
-	const step = GEO.latticeStep;
-	const snapToLattice = (y: number): number =>
-		anchorY + Math.round((y - anchorY) / step) * step;
-	// Merge dots occupy row centers first; start dots avoid them and the base circle.
-	const placedDotYs = new Set<number>(
-		nodes.filter((node) => node.isTrunk).map((node) => nodeY(node.row)),
-	);
-	const baseY = nodeY(baseRow);
-	const spineForks = edges
-		.filter((edge) => edge.primary && edge.parent !== "node")
-		.map((edge) => ({
-			edge,
-			desired:
-				nodeY(edge.toRow) +
-				(edge.parent === "base" ? -(GEO.nodeRadius + 10) : -13),
-		}))
-		.sort((a, b) => a.desired - b.desired || a.edge.fromRow - b.edge.fromRow);
-	for (const fork of spineForks) {
-		let y = snapToLattice(fork.desired);
-		while (
-			y > GEO.padY * 0.3 + 4 &&
-			(placedDotYs.has(y) || Math.abs(y - baseY) <= GEO.nodeRadius + 5)
-		) {
-			y -= step;
-		}
-		placedDotYs.add(y);
-		fork.edge.startDy = y - nodeY(fork.edge.toRow);
+	// Dot colors per row on main: the starts of the row edit's children plus
+	// the row edit's own end — but only when that end actually reaches main
+	// (merged edits). A stopped branch ends on its own lane, so its row gets
+	// no main dot unless a child starts there. Shared points get a
+	// multicolor conic dot; rows with no colors get no dot at all.
+	const rowColors: FieldGroup[][] = Array.from({ length: baseRow }, () => []);
+	for (const node of nodes) {
+		if (node.isTrunk) rowColors[node.row].push(node.primaryGroup);
 	}
-
-	const trunkLane = 0;
+	for (const edge of edges) {
+		if (edge.parent === "node") rowColors[edge.toRow].push(edge.group);
+	}
 
 	const presentGroups = GROUP_ORDER.filter((group) =>
 		nodes.some((node) => node.groups.includes(group)),
@@ -529,10 +531,8 @@ export const buildEditGraph = (edits: EditListItem[]): EditGraph => {
 		nodes,
 		edges,
 		laneCount,
-		trunkLane,
-		trunkIds,
 		baseRow,
-		sideTipIds,
+		rowColors,
 		presentGroups,
 	};
 };

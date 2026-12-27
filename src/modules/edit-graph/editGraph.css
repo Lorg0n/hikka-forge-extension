@@ -39,9 +39,23 @@
     border-top: 0;
 }
 
-[data-slot="drawer-popup"] .forge-history-host {
-    flex: none;
-    height: 55dvh;
+[data-slot="drawer-popup"][data-hikka-forge-edit-graph-mode] {
+    --forge-history-drawer-height: 90dvh;
+    display: flex;
+    flex-direction: column;
+    height: var(--forge-history-drawer-height);
+    max-height: var(--forge-history-drawer-height);
+}
+
+[data-slot="drawer-popup"][data-hikka-forge-edit-graph-mode] :has(.forge-history-host) {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    min-height: 0;
+}
+
+[data-slot="drawer-popup"][data-hikka-forge-edit-graph-mode] .forge-history-host {
+    margin-block: 0.75rem;
 }
 
 [data-slot="drawer-popup"] .forge-history-viewport {

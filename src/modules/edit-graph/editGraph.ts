@@ -181,6 +181,29 @@ export const nodeX = (lane: number, leftLane: number): number =>
 export const nodeY = (row: number): number =>
 	GEO.padY + row * GEO.rowHeight + GEO.rowHeight / 2;
 
+export const positionEditCard = (
+	anchor: { x: number; y: number },
+	card: { width: number; height: number },
+	bounds: { left: number; top: number; right: number; bottom: number },
+	gap: number,
+): { left: number; top: number } => {
+	const rightSpace = bounds.right - anchor.x;
+	const leftSpace = anchor.x - bounds.left;
+	const bottomSpace = bounds.bottom - anchor.y;
+	const topSpace = anchor.y - bounds.top;
+	const right = rightSpace >= leftSpace;
+	const below = bottomSpace >= topSpace;
+	const beside = Math.max(leftSpace, rightSpace) >= card.width + gap ||
+		Math.max(topSpace, bottomSpace) < card.height + gap;
+
+	const x = beside ? (right ? anchor.x + gap : anchor.x - gap - card.width) : anchor.x - card.width / 2;
+	const y = beside ? anchor.y - card.height / 2 : (below ? anchor.y + gap : anchor.y - gap - card.height);
+	return {
+		left: Math.max(bounds.left, Math.min(x, bounds.right - card.width)),
+		top: Math.max(bounds.top, Math.min(y, bounds.bottom - card.height)),
+	};
+};
+
 const valueEquals = (a: unknown, b: unknown): boolean => {
 	if (a === b) return true;
 	if (typeof a !== typeof b) return false;

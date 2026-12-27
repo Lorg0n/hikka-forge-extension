@@ -50,15 +50,19 @@ export function ModuleCard({
         <div
             className={cn(
                 "overflow-hidden rounded-lg border bg-card shadow-sm transition-colors",
-                requiresAuth && "border-muted bg-muted/20"
+                requiresAuth && "border-muted bg-muted/20",
+                !moduleInfo.enabled &&
+                    "border-neutral-300 bg-neutral-200 text-neutral-700 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-400"
             )}
         >
             {/* Header — whole row expands the card when the module has settings */}
             <div
                 className={cn(
                     "flex items-center gap-3 p-3",
-                    hasSettings &&
-                        "cursor-pointer select-none transition-colors hover:bg-accent/50"
+                    hasSettings && "cursor-pointer select-none transition-colors",
+                    hasSettings && (moduleInfo.enabled
+                        ? "hover:bg-accent/50"
+                        : "hover:bg-neutral-500/10")
                 )}
                 onClick={
                     hasSettings
@@ -67,12 +71,15 @@ export function ModuleCard({
                 }
             >
                 {moduleInfo.icon && (
-                    <div className="flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary/60">
+                    <div className={cn(
+                        "flex size-8 shrink-0 items-center justify-center rounded-md",
+                        moduleInfo.enabled ? "bg-secondary/60" : "bg-neutral-500/10"
+                    )}>
                         <Icon
                             icon={moduleInfo.icon.name}
                             className="size-4.5"
                             style={
-                                moduleInfo.icon.color
+                                moduleInfo.enabled && moduleInfo.icon.color
                                     ? { color: moduleInfo.icon.color }
                                     : undefined
                             }
@@ -87,7 +94,12 @@ export function ModuleCard({
                         </span>
                         {moduleInfo.beta && (
                             <span
-                                className="rounded-full border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase leading-none tracking-wide text-amber-600 dark:text-amber-400"
+                                className={cn(
+                                    "rounded-full border px-1.5 py-0.5 text-[10px] font-semibold uppercase leading-none tracking-wide",
+                                    moduleInfo.enabled
+                                        ? "border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                                        : "border-neutral-400/40 bg-neutral-500/10"
+                                )}
                                 aria-label="Beta module"
                                 title="Beta module"
                             >
@@ -95,7 +107,10 @@ export function ModuleCard({
                             </span>
                         )}
                     </div>
-                    <p className="text-xs leading-snug text-muted-foreground">
+                    <p className={cn(
+                        "text-xs leading-snug",
+                        moduleInfo.enabled ? "text-muted-foreground" : "text-neutral-600 dark:text-neutral-400"
+                    )}>
                         {moduleInfo.description}
                     </p>
                 </div>

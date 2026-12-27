@@ -9,6 +9,7 @@ const moduleDef: ForgeModuleDef = {
     elementSelector: { selector: 'body', position: 'append', hostWidth: 'auto' },
     settings: [
         { id: 'groupNotifications', label: 'Групувати схожі', type: 'toggle', defaultValue: false },
+        { id: 'showDateTime', label: 'Дата й час сповіщень', type: 'toggle', defaultValue: true },
     ],
     component: NotificationsButton, icon: { name: 'lucide:bell', color: '#f472b6' },
 };

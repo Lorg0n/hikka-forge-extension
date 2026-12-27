@@ -106,7 +106,41 @@ function NotificationSelection({ selecting, checked, partial = false, label, onC
         />
     </label>;
 }
-function NotificationRow({ item, markSeen, selecting, selected, toggle }: { item: NotificationItem; markSeen: (id: string) => void; selecting: boolean; selected: boolean; toggle: (id: string) => void }) {
+const notificationDateTimeFormatter = new Intl.DateTimeFormat('uk-UA', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+});
+
+const notificationRelativeTimeFormatter = new Intl.RelativeTimeFormat('uk-UA', {
+    numeric: 'always',
+    style: 'short',
+});
+const notificationDateFormatter = new Intl.DateTimeFormat('uk-UA', { day: 'numeric', month: 'short' });
+const notificationDateWithYearFormatter = new Intl.DateTimeFormat('uk-UA', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+});
+
+function NotificationDateTime({ timestamp, now }: { timestamp: number; now: number }) {
+    const date = new Date(timestamp * 1000);
+    if (!Number.isFinite(date.getTime())) return null;
+
+    const minutes = Math.max(0, Math.floor((now - date.getTime()) / 60_000));
+    const dateNeedsYear = date.getFullYear() !== new Date(now).getFullYear() || minutes >= 330 * 24 * 60;
+    let label: string;
+    if (dateNeedsYear) label = notificationDateWithYearFormatter.format(date);
+    else if (minutes === 0) label = 'Щойно';
+    else if (minutes < 60) label = notificationRelativeTimeFormatter.format(-minutes, 'minute');
+    else if (minutes < 24 * 60) label = notificationRelativeTimeFormatter.format(-Math.floor(minutes / 60), 'hour');
+    else label = notificationDateFormatter.format(date);
+
+    return <time dateTime={date.toISOString()} title={notificationDateTimeFormatter.format(date)} className="text-xs tabular-nums text-muted-foreground">
+        {label}
+    </time>;
+}
+
+function NotificationRow({ item, markSeen, selecting, selected, toggle, dateTimeNow }: { item: NotificationItem; markSeen: (id: string) => void; selecting: boolean; selected: boolean; toggle: (id: string) => void; dateTimeNow: number | null }) {
     const longPress = useLongPress(() => toggle(item.reference), selecting);
     const clickTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     useEffect(() => () => { if (clickTimer.current) clearTimeout(clickTimer.current); }, []);
@@ -125,11 +159,12 @@ function NotificationRow({ item, markSeen, selecting, selected, toggle }: { item
             </div>
             <div className="line-clamp-2 text-xs text-muted-foreground"><ReactMarkdown allowedElements={['p', 'strong', 'em', 'del', 'code']} unwrapDisallowed>{item.description || ''}</ReactMarkdown></div>
             {item.preview && <blockquote className={`mt-0.5 border-l-2 border-muted-foreground/20 pl-2 text-xs text-muted-foreground ${item.type === 'comment_vote' ? 'whitespace-pre-wrap break-words' : 'line-clamp-1'}`}><ReactMarkdown allowedElements={['p', 'strong', 'em', 'del', 'code']} unwrapDisallowed>{item.preview}</ReactMarkdown></blockquote>}
+            {dateTimeNow !== null && <NotificationDateTime timestamp={item.created} now={dateTimeNow} />}
         </div>
         <NotificationSelection selecting={selecting} checked={selected} label="Вибрати сповіщення" onChange={() => toggle(item.reference)} />
     </div>;
 }
-function NotificationGroup({ items, markSeen, selecting, selectedIds, toggle, toggleGroup }: { items: NotificationItem[]; markSeen: (id: string) => void; selecting: boolean; selectedIds: Set<string>; toggle: (id: string) => void; toggleGroup: (ids: string[]) => void }) {
+function NotificationGroup({ items, markSeen, selecting, selectedIds, toggle, toggleGroup, dateTimeNow }: { items: NotificationItem[]; markSeen: (id: string) => void; selecting: boolean; selectedIds: Set<string>; toggle: (id: string) => void; toggleGroup: (ids: string[]) => void; dateTimeNow: number | null }) {
     const longPress = useLongPress(() => { toggle(items[0].reference); toggleGroup(items.slice(1).map(item => item.reference)); }, selecting);
     const groupSelected = items.every(item => selectedIds.has(item.reference));
     const groupPartial = !groupSelected && items.some(item => selectedIds.has(item.reference));
@@ -156,13 +191,16 @@ function NotificationGroup({ items, markSeen, selecting, selectedIds, toggle, to
                             className={`size-5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]/item:rotate-180 ${selecting ? '' : 'absolute inset-y-0 right-4 my-auto'}`} />
                     </div>
                     <div className="line-clamp-2 text-xs text-muted-foreground"><ReactMarkdown allowedElements={['p', 'strong', 'em', 'del', 'code']} unwrapDisallowed>{getNotificationGroupDescription(items)}</ReactMarkdown></div>
-                    <div className="flex items-center gap-1.5 text-xs">{unseen.length > 0 && unseen.length < items.length && <span className="font-medium text-primary-foreground">· {unseen.length} {getDeclensionWord(unseen.length, ['нове', 'нові', 'нових'])}</span>}</div>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                        {dateTimeNow !== null && <NotificationDateTime timestamp={latest.created} now={dateTimeNow} />}
+                        {unseen.length > 0 && unseen.length < items.length && <span className="font-medium text-primary-foreground">{unseen.length} {getDeclensionWord(unseen.length, ['нове', 'нові', 'нових'])}</span>}
+                    </div>
                 </div>
             </CollapsibleTrigger>
             <NotificationSelection selecting={selecting} checked={groupSelected} partial={groupPartial}
                 label="Вибрати групу" onChange={() => toggleGroup(items.map(item => item.reference))} />
         </div>
-        <CollapsibleContent className="overflow-hidden border-t border-border">{items.map(item => <div key={item.reference} className="pl-5"><NotificationRow item={item} markSeen={markSeen} selecting={selecting} selected={selectedIds.has(item.reference)} toggle={toggle} /></div>)}</CollapsibleContent>
+        <CollapsibleContent className="overflow-hidden border-t border-border">{items.map(item => <div key={item.reference} className="pl-5"><NotificationRow item={item} markSeen={markSeen} selecting={selecting} dateTimeNow={dateTimeNow} selected={selectedIds.has(item.reference)} toggle={toggle} /></div>)}</CollapsibleContent>
     </Collapsible>;
 }
 export default function NotificationsView() {
@@ -182,6 +220,16 @@ export default function NotificationsView() {
     useEffect(() => { const handler = (event: KeyboardEvent) => { if (event.key === 'Escape' && !bulkBusy) { setSelecting(false); setSelectedIds(new Set()); } }; window.addEventListener('keydown', handler); return () => window.removeEventListener('keydown', handler); }, [bulkBusy]);
     const [items, setItems] = useState<NotificationResponse[]>([]); const [page, setPage] = useState(0); const [pages, setPages] = useState(1);
     const [groupNotifications, setGroupNotifications] = useState(false);
+    const [showDateTime, setShowDateTime] = useState(true);
+    const [now, setNow] = useState(Date.now);
+    const dateTimeNow = showDateTime ? now : null;
+    useEffect(() => {
+        if (!showDateTime) return;
+        const update = () => setNow(Date.now());
+        update();
+        const timer = window.setInterval(update, 60_000);
+        return () => window.clearInterval(timer);
+    }, [showDateTime]);
     const [query, setQuery] = useState('');
     const [debouncedQuery, setDebouncedQuery] = useState('');
     useEffect(() => {
@@ -199,18 +247,27 @@ export default function NotificationsView() {
     const [searchProgress, setSearchProgress] = useState(0);
     const [searchError, setSearchError] = useState('');
     useEffect(() => {
-        const key = 'module_setting_notifications-page_groupNotifications';
+        const settings = {
+            'module_setting_notifications-page_groupNotifications': (value: unknown) => setGroupNotifications(value === true),
+            'module_setting_notifications-page_showDateTime': (value: unknown) => setShowDateTime(value !== false),
+        };
+        const entries = Object.entries(settings);
         let active = true;
         const changed = new Set<string>();
         const onChange = (changes: Record<string, { newValue?: unknown }>, area: string) => {
-            if (area === 'sync' && key in changes) {
+            if (area !== 'sync') return;
+            for (const [key, apply] of entries) {
+                if (!(key in changes)) continue;
                 changed.add(key);
-                setGroupNotifications(changes[key].newValue === true);
+                apply(changes[key].newValue);
             }
         };
         browser.storage.onChanged.addListener(onChange);
-        void browser.storage.sync.get(key).then(values => {
-            if (active && !changed.has(key)) setGroupNotifications(values[key] === true);
+        void browser.storage.sync.get(Object.keys(settings)).then(values => {
+            if (!active) return;
+            for (const [key, apply] of entries) {
+                if (!changed.has(key)) apply(values[key]);
+            }
         }).catch(() => {});
         return () => { active = false; browser.storage.onChanged.removeListener(onChange); };
     }, []);
@@ -404,7 +461,7 @@ export default function NotificationsView() {
             const visible = entries.slice(0, remainingEntries);
             remainingEntries = Math.max(0, remainingEntries - visible.length);
             if (!visible.length) return null;
-            return <section key={day}><div className="border-y border-border bg-muted/40 px-3 py-1.5 text-xs font-medium text-muted-foreground">{day === 'today' ? 'Сьогодні' : day === 'yesterday' ? 'Вчора' : 'Раніше'}</div>{visible.map(entry => { const mark = (id: string) => { void markSeen(id).then(loadCount).catch(() => setError('Не вдалося позначити сповіщення прочитаним.')); }; return entry.kind === 'group' ? <NotificationGroup key={entry.key} items={entry.items} markSeen={mark} selecting={selecting} selectedIds={selectedIds} toggle={toggle} toggleGroup={toggleGroup} /> : <NotificationRow key={entry.item.reference} item={entry.item} markSeen={mark} selecting={selecting} selected={selectedIds.has(entry.item.reference)} toggle={toggle} />; })}</section>;
+            return <section key={day}><div className="border-y border-border bg-muted/40 px-3 py-1.5 text-xs font-medium text-muted-foreground">{day === 'today' ? 'Сьогодні' : day === 'yesterday' ? 'Вчора' : 'Раніше'}</div>{visible.map(entry => { const mark = (id: string) => { void markSeen(id).then(loadCount).catch(() => setError('Не вдалося позначити сповіщення прочитаним.')); }; return entry.kind === 'group' ? <NotificationGroup key={entry.key} items={entry.items} markSeen={mark} selecting={selecting} dateTimeNow={dateTimeNow} selectedIds={selectedIds} toggle={toggle} toggleGroup={toggleGroup} /> : <NotificationRow key={entry.item.reference} item={entry.item} markSeen={mark} selecting={selecting} dateTimeNow={dateTimeNow} selected={selectedIds.has(entry.item.reference)} toggle={toggle} />; })}</section>;
         })}
         {searching && <span className="sr-only" role="status">Завантажено {searchProgress} із {pages} сторінок</span>}
         {(searchActive || statusFilter !== 'all' || category !== 'all') && searchError && <p className="p-4 text-sm text-destructive" role="alert">{searchError}</p>}

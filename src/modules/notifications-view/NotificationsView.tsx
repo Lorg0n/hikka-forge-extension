@@ -83,28 +83,56 @@ function useLongPress(action: () => void, disabled: boolean) {
         onClickCapture: (event: React.MouseEvent) => { if (triggered.current) { event.preventDefault(); event.stopPropagation(); triggered.current = false; } },
     };
 }
+function NotificationSelection({ selecting, checked, partial = false, label, onChange }: {
+    selecting: boolean;
+    checked: boolean;
+    partial?: boolean;
+    label: string;
+    onChange: () => void;
+}) {
+    return <label
+        className={`absolute inset-y-0 right-1.5 my-auto flex size-10 items-center justify-center rounded-md ${selecting ? 'cursor-pointer hover:bg-accent' : 'invisible'}`}
+        aria-hidden={!selecting}
+        onClick={event => event.stopPropagation()}
+    >
+        <input
+            type="checkbox"
+            aria-label={label}
+            disabled={!selecting}
+            checked={checked}
+            ref={input => { if (input) input.indeterminate = partial; }}
+            onChange={onChange}
+            className="size-5 cursor-pointer accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:size-4"
+        />
+    </label>;
+}
 function NotificationRow({ item, markSeen, selecting, selected, toggle }: { item: NotificationItem; markSeen: (id: string) => void; selecting: boolean; selected: boolean; toggle: (id: string) => void }) {
     const longPress = useLongPress(() => toggle(item.reference), selecting);
     const clickTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     useEffect(() => () => { if (clickTimer.current) clearTimeout(clickTimer.current); }, []);
     const NotificationIcon = item.scoreSign ? (item.scoreSign > 0 ? MaterialSymbolsHeartPlusRounded : MaterialSymbolsHeartMinusRounded) : icons[item.type] || MaterialSymbolsNotificationsRounded;
     const image = item.actor?.avatar || item.contentImage;
-    return <div {...longPress} onDoubleClick={event => { event.preventDefault(); event.stopPropagation(); if (clickTimer.current) clearTimeout(clickTimer.current); if (!selecting) toggle(item.reference); }} onClick={event => { if (selecting || event.ctrlKey || event.metaKey) { event.preventDefault(); if (event.detail < 2) toggle(item.reference); } }} className={`group/item flex gap-3 border-t border-l-4 border-border px-3 py-2.5 transition-colors hover:bg-muted ${item.seen ? 'border-l-transparent' : 'border-l-primary-foreground/60 bg-primary-foreground/10'}`}>
-        <span aria-hidden={!selecting} className={`my-auto flex shrink-0 items-center justify-center overflow-hidden transition-[width,margin,opacity] duration-300 ease-out motion-reduce:transition-none ${selecting ? 'w-9 opacity-100 md:w-8' : '-mr-3 w-0 opacity-0'}`}><input type="checkbox" aria-label="Вибрати сповіщення" tabIndex={selecting ? 0 : -1} disabled={!selecting} checked={selected} onChange={() => toggle(item.reference)} onClick={event => event.stopPropagation()} className="size-5 shrink-0 accent-primary md:size-4" /></span>
+    return <div {...longPress} onDoubleClick={event => { event.preventDefault(); event.stopPropagation(); if (clickTimer.current) clearTimeout(clickTimer.current); if (!selecting) toggle(item.reference); }} onClick={event => { if (selecting || event.ctrlKey || event.metaKey) { event.preventDefault(); if (event.detail < 2) toggle(item.reference); } }} className={`group/item relative flex gap-3 border-t border-l-4 border-border py-2.5 pr-12 pl-3 transition-colors ${item.seen ? 'border-l-transparent' : 'border-l-primary-foreground/60'} ${selecting && selected ? 'bg-accent/65 hover:bg-accent' : item.seen ? 'hover:bg-muted' : 'bg-primary-foreground/10 hover:bg-muted'}`}>
         <div className="relative size-10 shrink-0">
             {image ? <img src={image} alt={item.actor?.username || ''} className="size-10 rounded-md object-cover" /> : <div className="flex size-10 items-center justify-center rounded-md border border-border bg-secondary/40"><NotificationIcon className="size-5" /></div>}
             {image && <span className={`absolute -right-0.5 -bottom-0.5 flex size-4 items-center justify-center rounded-sm border ${accents[item.accent]}`}><NotificationIcon className="size-2.5" /></span>}
         </div>
         <div className="relative flex min-w-0 flex-1 flex-col gap-1">
             {item.href !== '#' && <a href={item.href} className="absolute inset-0 z-10" aria-label={item.title} onClick={event => { if (selecting || event.ctrlKey || event.metaKey) return; event.preventDefault(); if (clickTimer.current) clearTimeout(clickTimer.current); if (event.detail > 1) return; clickTimer.current = setTimeout(() => { if (!item.seen) markSeen(item.reference); window.location.assign(item.href); }, event.detail === 0 ? 0 : 300); }} />}
-            <div className="flex items-start justify-between gap-2"><div className="flex min-w-0 items-baseline gap-1.5"><span className="min-w-0 truncate text-sm font-medium leading-tight">{item.title}</span></div>{item.scoreSign && <span className={`shrink-0 rounded-sm border px-1 text-xs font-bold ${accents[item.accent]}`}>{item.scoreSign > 0 ? '+1' : '-1'}</span>}</div>
+            <div className="flex min-w-0 items-center gap-2">
+                <span className="min-w-0 truncate text-sm font-medium leading-tight">{item.title}</span>
+                {item.scoreSign && <span className={`shrink-0 rounded-sm border px-1 text-xs font-bold tabular-nums ${accents[item.accent]}`}>{item.scoreSign > 0 ? '+1' : '-1'}</span>}
+            </div>
             <div className="line-clamp-2 text-xs text-muted-foreground"><ReactMarkdown allowedElements={['p', 'strong', 'em', 'del', 'code']} unwrapDisallowed>{item.description || ''}</ReactMarkdown></div>
             {item.preview && <blockquote className={`mt-0.5 border-l-2 border-muted-foreground/20 pl-2 text-xs text-muted-foreground ${item.type === 'comment_vote' ? 'whitespace-pre-wrap break-words' : 'line-clamp-1'}`}><ReactMarkdown allowedElements={['p', 'strong', 'em', 'del', 'code']} unwrapDisallowed>{item.preview}</ReactMarkdown></blockquote>}
         </div>
+        <NotificationSelection selecting={selecting} checked={selected} label="Вибрати сповіщення" onChange={() => toggle(item.reference)} />
     </div>;
 }
 function NotificationGroup({ items, markSeen, selecting, selectedIds, toggle, toggleGroup }: { items: NotificationItem[]; markSeen: (id: string) => void; selecting: boolean; selectedIds: Set<string>; toggle: (id: string) => void; toggleGroup: (ids: string[]) => void }) {
     const longPress = useLongPress(() => { toggle(items[0].reference); toggleGroup(items.slice(1).map(item => item.reference)); }, selecting);
+    const groupSelected = items.every(item => selectedIds.has(item.reference));
+    const groupPartial = !groupSelected && items.some(item => selectedIds.has(item.reference));
     const [latest] = items;
     const actors = getNotificationGroupActors(items);
     const unseen = items.filter(item => !item.seen);
@@ -113,18 +141,27 @@ function NotificationGroup({ items, markSeen, selecting, selectedIds, toggle, to
     const image = latest.actor?.avatar || latest.contentImage;
     const avatar = (actor: typeof actors[number], className: string) => <div className={`absolute flex size-7 items-center justify-center overflow-hidden rounded-md bg-secondary text-xs font-medium uppercase ${className}`}>{actor.avatar ? <img src={actor.avatar} alt={actor.username || ''} className="size-full object-cover" /> : actor.username?.[0]}</div>;
     return <Collapsible {...longPress} className="border-t border-border first:border-t-0" onOpenChange={open => { if (open && !selecting) unseen.forEach(item => markSeen(item.reference)); }}>
-        <CollapsibleTrigger onDoubleClick={event => { event.preventDefault(); event.stopPropagation(); if (!selecting) { toggle(items[0].reference); toggleGroup(items.slice(1).map(item => item.reference)); } }} className={`group/item flex w-full cursor-pointer gap-3 border-l-4 px-3 py-2.5 text-left outline-none transition-colors hover:bg-muted focus-visible:bg-muted ${unseen.length ? 'border-l-primary-foreground/60 bg-primary-foreground/10' : 'border-l-transparent'}`}>
-            <span aria-hidden={!selecting} className={`my-auto flex shrink-0 items-center justify-center overflow-hidden transition-[width,margin,opacity] duration-300 ease-out motion-reduce:transition-none ${selecting ? 'w-9 opacity-100 md:w-8' : '-mr-3 w-0 opacity-0'}`}><input type="checkbox" aria-label="Вибрати групу" tabIndex={selecting ? 0 : -1} disabled={!selecting} checked={items.every(item => selectedIds.has(item.reference))} ref={node => { if (node) node.indeterminate = items.some(item => selectedIds.has(item.reference)) && !items.every(item => selectedIds.has(item.reference)); }} onClick={event => event.stopPropagation()} onChange={() => toggleGroup(items.map(item => item.reference))} className="size-5 shrink-0 accent-primary md:size-4" /></span>
-            <div className="relative size-10 shrink-0">
-                {actors[1] ? <>{avatar(actors[1], 'top-0 left-0')}{avatar(actors[0], 'right-0 bottom-0 ring-2 ring-popover')}</> : image ? <img src={image} alt={latest.actor?.username || ''} className="size-10 rounded-md object-cover" /> : <div className="flex size-10 items-center justify-center rounded-md border border-border bg-secondary/40"><GroupIcon className="size-5" /></div>}
-                {(actors[1] || image) && <div className={`absolute -right-0.5 -bottom-0.5 flex size-4 items-center justify-center rounded-sm border ${accents[latest.accent]}`}><GroupIcon className="size-2.5" /></div>}
-            </div>
-            <div className="flex min-w-0 flex-1 flex-col gap-1">
-                <div className="flex items-center justify-between gap-2"><span className="truncate text-sm font-medium leading-tight">{latest.title}</span><div className="flex shrink-0 items-center gap-1"><span className={`rounded-sm border px-1 text-xs font-bold tabular-nums ${accents[score > 0 ? 'success' : score < 0 ? 'destructive' : 'neutral']}`}>{score > 0 ? `+${score}` : score < 0 ? score : items.length}</span><MaterialSymbolsKeyboardArrowDownRounded className="size-5 text-muted-foreground transition-transform group-data-[state=open]/item:rotate-180" /></div></div>
-                <div className="line-clamp-2 text-xs text-muted-foreground"><ReactMarkdown allowedElements={['p', 'strong', 'em', 'del', 'code']} unwrapDisallowed>{getNotificationGroupDescription(items)}</ReactMarkdown></div>
-                <div className="flex items-center gap-1.5 text-xs">{unseen.length > 0 && unseen.length < items.length && <span className="font-medium text-primary-foreground">· {unseen.length} {getDeclensionWord(unseen.length, ['нове', 'нові', 'нових'])}</span>}</div>
-            </div>
-        </CollapsibleTrigger>
+        <div className={`relative border-l-4 transition-colors ${unseen.length ? 'border-l-primary-foreground/60' : 'border-l-transparent'} ${selecting && groupSelected ? 'bg-accent/65 hover:bg-accent' : unseen.length ? 'bg-primary-foreground/10 hover:bg-muted' : 'hover:bg-muted'}`}>
+            <CollapsibleTrigger onDoubleClick={event => { event.preventDefault(); event.stopPropagation(); if (!selecting) toggleGroup(items.map(item => item.reference)); }}
+                className="group/item flex w-full min-w-0 cursor-pointer gap-3 rounded-sm py-2.5 pr-12 pl-3 text-left outline-none focus-visible:bg-muted">
+                <div className="relative size-10 shrink-0">
+                    {actors[1] ? <>{avatar(actors[1], 'top-0 left-0')}{avatar(actors[0], 'right-0 bottom-0 ring-2 ring-popover')}</> : image ? <img src={image} alt={latest.actor?.username || ''} className="size-10 rounded-md object-cover" /> : <div className="flex size-10 items-center justify-center rounded-md border border-border bg-secondary/40"><GroupIcon className="size-5" /></div>}
+                    {(actors[1] || image) && <div className={`absolute -right-0.5 -bottom-0.5 flex size-4 items-center justify-center rounded-sm border ${accents[latest.accent]}`}><GroupIcon className="size-2.5" /></div>}
+                </div>
+                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                    <div className="flex min-w-0 items-center gap-2">
+                        <span className="min-w-0 truncate text-sm font-medium leading-tight">{latest.title}</span>
+                        <span className={`shrink-0 rounded-sm border px-1 text-xs font-bold tabular-nums ${accents[score > 0 ? 'success' : score < 0 ? 'destructive' : 'neutral']}`}>{score > 0 ? `+${score}` : score < 0 ? score : items.length}</span>
+                        <MaterialSymbolsKeyboardArrowDownRounded aria-hidden="true"
+                            className={`size-5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]/item:rotate-180 ${selecting ? '' : 'absolute inset-y-0 right-4 my-auto'}`} />
+                    </div>
+                    <div className="line-clamp-2 text-xs text-muted-foreground"><ReactMarkdown allowedElements={['p', 'strong', 'em', 'del', 'code']} unwrapDisallowed>{getNotificationGroupDescription(items)}</ReactMarkdown></div>
+                    <div className="flex items-center gap-1.5 text-xs">{unseen.length > 0 && unseen.length < items.length && <span className="font-medium text-primary-foreground">· {unseen.length} {getDeclensionWord(unseen.length, ['нове', 'нові', 'нових'])}</span>}</div>
+                </div>
+            </CollapsibleTrigger>
+            <NotificationSelection selecting={selecting} checked={groupSelected} partial={groupPartial}
+                label="Вибрати групу" onChange={() => toggleGroup(items.map(item => item.reference))} />
+        </div>
         <CollapsibleContent className="overflow-hidden border-t border-border">{items.map(item => <div key={item.reference} className="pl-5"><NotificationRow item={item} markSeen={markSeen} selecting={selecting} selected={selectedIds.has(item.reference)} toggle={toggle} /></div>)}</CollapsibleContent>
     </Collapsible>;
 }
@@ -278,22 +315,34 @@ export default function NotificationsView() {
         if (!r.ok) throw new Error('Не вдалося позначити сповіщення прочитаним');
         setItems(previous => previous.map(item => item.reference === id ? { ...item, seen: true } : item));
         setSearchItems(previous => previous.map(item => item.reference === id ? { ...item, seen: true } : item));
+        setSelectedIds(previous => {
+            if (!previous.has(id)) return previous;
+            const next = new Set(previous);
+            next.delete(id);
+            return next;
+        });
         for (const entry of Object.values(cacheRef.current.pages)) entry.data.list = entry.data.list.map(item => item.reference === id ? { ...item, seen: true } : item);
         saveCache();
     }, [saveCache]);
     const markSelected = async () => {
-        const pending = searchItems.filter(item => selectedIds.has(item.reference) && !item.seen);
-        setBulkSuccess(false); setBulkBusy(true); setBulkProgress(0);
-        const failed = new Set<string>();
+        const available = new Map([...searchItems, ...items].map(item => [item.reference, item]));
+        const pending = [...selectedIds].filter(id => available.get(id)?.seen === false);
+        const pendingIds = new Set(pending);
+        setSelectedIds(previous => new Set([...previous].filter(id => !selectedIds.has(id) || pendingIds.has(id))));
+        setBulkSuccess(false);
+        setBulkBusy(true);
+        setBulkProgress(0);
+        let failed = false;
         for (let i = 0; i < pending.length; i += 4) {
             const batch = pending.slice(i, i + 4);
-            const results = await Promise.allSettled(batch.map(item => markSeen(item.reference)));
-            results.forEach((result, index) => { if (result.status === 'rejected') failed.add(batch[index].reference); });
+            const results = await Promise.allSettled(batch.map(markSeen));
+            if (results.some(result => result.status === 'rejected')) failed = true;
             setBulkProgress(Math.min(i + 4, pending.length));
         }
-        await loadCount(); setBulkBusy(false); setSelectedIds(failed);
-        if (failed.size) setError('Не вдалося позначити деякі сповіщення. Спробуйте ще раз.');
+        setBulkBusy(false);
+        if (failed) setError('Не вдалося позначити деякі сповіщення. Спробуйте ще раз.');
         else setBulkSuccess(true);
+        void loadCount();
     };
     const normalized = useMemo(() => items.map(item => convertNotification(item)).filter((item): item is NotificationItem => item !== null), [items]);
     const normalizedSearch = useMemo(() => searchItems.map(item => convertNotification(item)).filter((item): item is NotificationItem => item !== null), [searchItems]);

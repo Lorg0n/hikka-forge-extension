@@ -2,6 +2,12 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight, CircleCheck, Database, Search, X } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardFooter, CardHeader } from '@/components/ui/card';
+import Image from '@/components/ui/image';
+import { Input } from '@/components/ui/input';
+import { Skeleton } from '@/components/ui/skeleton';
 import { fetchContentEdits, type EditStatus } from '@/services/editService';
 import {
     BASE_ID,
@@ -151,8 +157,10 @@ const EditNodeView: React.FC<{
 
     return (
         <>
-            <button
+            <Button
                 type="button"
+                variant="ghost"
+                size="icon-sm"
                 data-edit-graph-node={edit.edit_id}
                 aria-label={tooltip}
                 aria-pressed={selected}
@@ -171,7 +179,7 @@ const EditNodeView: React.FC<{
                 >
                     <span className="forge-history-avatar-frame">
                         {author?.avatar ? (
-                            <img
+                            <Image
                                 src={author.avatar}
                                 alt={author.username}
                                 loading="lazy"
@@ -184,7 +192,7 @@ const EditNodeView: React.FC<{
                         )}
                     </span>
                 </span>
-            </button>
+            </Button>
         </>
     );
 };
@@ -290,7 +298,7 @@ const EditGraphView: React.FC<{
     const [searchOpen, setSearchOpen] = useState(false);
     const [viewportWidth, setViewportWidth] = useState(0);
     const canvas = useRef<HTMLDivElement>(null);
-    const detailCard = useRef<HTMLElement>(null);
+    const detailCard = useRef<HTMLDivElement>(null);
     const [clickAnchor, setClickAnchor] = useState<{ id: number; x: number; y: number } | null>(null);
     const searchOverlay = useRef<HTMLDivElement>(null);
     const legendOverlay = useRef<HTMLDivElement>(null);
@@ -496,7 +504,7 @@ const EditGraphView: React.FC<{
             }}>
                 <div className="forge-history-search-field">
                     <Search className="forge-history-icon" aria-hidden="true" />
-                    <input type="search" aria-label="Пошук у графі" placeholder="Пошук у графі…"
+                    <Input type="search" aria-label="Пошук у графі" placeholder="Пошук у графі…"
                         value={query} onFocus={() => setSearchOpen(true)} onChange={(event) => {
                             setQuery(event.target.value);
                             setSearchOpen(true);
@@ -506,18 +514,18 @@ const EditGraphView: React.FC<{
                                 selectSearchResult(results[0]);
                             }
                         }} />
-                    {query && <button type="button" className="forge-history-search-clear" aria-label="Очистити пошук"
-                        onClick={() => setQuery('')}><X className="forge-history-icon" /></button>}
+                    {query && <Button type="button" variant="ghost" size="icon-xs" className="forge-history-search-clear" aria-label="Очистити пошук"
+                        onClick={() => setQuery('')}><X className="forge-history-icon" /></Button>}
                 </div>
                 {searchOpen && searchTerm && (
                     <div className="forge-history-search-results" aria-label="Результати пошуку">
                         {results.length === 0 && <p className="forge-history-hint" role="status">Нічого не знайдено</p>}
                         {results.map((node) => (
-                            <button key={node.edit.edit_id} type="button" className="forge-history-search-result"
+                            <Button key={node.edit.edit_id} type="button" variant="ghost" size="sm" className="forge-history-search-result"
                                 onClick={() => selectSearchResult(node)}>
                                 <span>{node.edit.author?.username ?? 'Невідомий автор'} · #{node.edit.edit_id}</span>
                                 <span className="forge-history-hint">{[getStatusLabel(node.edit.status), ...node.fields.map(getFieldLabel)].join(' · ')}</span>
-                            </button>
+                            </Button>
                         ))}
                     </div>
                 )}
@@ -633,18 +641,18 @@ const EditGraphView: React.FC<{
                 {filtering && matchingNodes.length === 0 && <p className="forge-history-filter-empty forge-history-hint" role="status">За цими фільтрами правок немає</p>}
                 <div className="forge-history-legend-bar" role="group" aria-label="Фільтри правок">
                     {graph.presentGroups.map((group) => (
-                        <button key={`group:${group}`} type="button" className="forge-history-legend-item" aria-pressed={groupFilter.includes(group)}
+                        <Button key={`group:${group}`} type="button" variant="ghost" size="sm" className="forge-history-legend-item" aria-pressed={groupFilter.includes(group)}
                             onClick={() => { setGroupFilter((current) => current.includes(group) ? current.filter((value) => value !== group) : [...current, group]); setPreviewId(null); setFocusedId(null); }}>
                             <span className="forge-history-swatch" style={{ background: getGroupColor(group) }} />
                             <span className="forge-history-legend-label">{getGroupLabel(group)}</span>
-                        </button>
+                        </Button>
                     ))}
                     {statuses.map((status) => (
-                        <button key={`status:${status}`} type="button" className="forge-history-legend-item" aria-pressed={statusFilter.includes(status)}
+                        <Button key={`status:${status}`} type="button" variant="ghost" size="sm" className="forge-history-legend-item" aria-pressed={statusFilter.includes(status)}
                             onClick={() => { setStatusFilter((current) => current.includes(status) ? current.filter((value) => value !== status) : [...current, status]); setPreviewId(null); setFocusedId(null); }}>
                             <StatusIcon status={status} className={cn('forge-history-legend-icon', STATUS_TEXT_CLASSES[status])} />
                             <span className="forge-history-legend-label">{getStatusLabel(status)}</span>
-                        </button>
+                        </Button>
                     ))}
                 </div>
             </div>
@@ -654,28 +662,28 @@ const EditGraphView: React.FC<{
 
 const EditDetails: React.FC<{
     node: EditGraphNode;
-    cardRef: React.Ref<HTMLElement>;
+    cardRef: React.Ref<HTMLDivElement>;
     onClose: () => void;
 }> = ({ node, cardRef, onClose }) => {
     const { edit, fields, fieldParents } = node;
     const parents = new Set(Object.values(fieldParents));
     const authorName = edit.author?.username ?? 'Невідомий автор';
     const avatar = edit.author?.avatar
-        ? <img className="forge-history-details-avatar" src={edit.author.avatar} alt="" />
+        ? <Image className="forge-history-details-avatar" src={edit.author.avatar} alt="" />
         : <span className="forge-history-details-avatar" aria-hidden="true">{authorName.slice(0, 1)}</span>;
     const date = new Date(edit.created * 1000);
 
     return (
-        <section ref={cardRef} aria-label={`Правка #${edit.edit_id}`} className="forge-history-details">
-            <div className="forge-history-details-heading">
+        <Card ref={cardRef} role="region" aria-label={`Правка #${edit.edit_id}`} className="forge-history-details">
+            <CardHeader className="forge-history-details-heading">
                 <h3>Правка #{edit.edit_id}</h3>
-                <span className={cn('forge-history-details-status', STATUS_TEXT_CLASSES[edit.status])}>
+                <Badge variant="outline" className={cn('forge-history-details-status', STATUS_TEXT_CLASSES[edit.status])}>
                     <StatusIcon status={edit.status} /> {getStatusLabel(edit.status)}
-                </span>
-                <button type="button" className="forge-history-details-close" aria-label="Закрити деталі правки" onClick={onClose}>
+                </Badge>
+                <Button type="button" variant="ghost" size="icon-sm" className="forge-history-details-close" aria-label="Закрити деталі правки" onClick={onClose}>
                     <X className="forge-history-icon" aria-hidden="true" />
-                </button>
-            </div>
+                </Button>
+            </CardHeader>
             <div className="forge-history-details-row">
                 {edit.author?.username ? (
                     <a className="forge-history-details-profile" href={`/u/${encodeURIComponent(edit.author.username)}`} aria-label={authorName}>
@@ -693,10 +701,10 @@ const EditDetails: React.FC<{
             {fields.length > 0 && (
                 <div className="forge-history-fields">
                     {fields.map((field) => (
-                        <span key={field} className="forge-history-field">
+                        <Badge key={field} variant="outline" className="forge-history-field">
                             <span className="forge-history-swatch" style={{ background: getGroupColor(getFieldGroup(field)) }} />
                             {getFieldLabel(field)}
-                        </span>
+                        </Badge>
                     ))}
                 </div>
             )}
@@ -713,12 +721,14 @@ const EditDetails: React.FC<{
                     </ul>
                 </details>
             )}
-            <div className="forge-history-details-footer">
-                <a className="forge-history-details-link" href={`/edit/${edit.edit_id}`}>
-                    Відкрити правку <ArrowUpRight className="forge-history-icon" aria-hidden="true" />
-                </a>
-            </div>
-        </section>
+            <CardFooter className="forge-history-details-footer">
+                <Button asChild size="sm" variant="secondary" className="forge-history-details-link">
+                    <a href={`/edit/${edit.edit_id}`}>
+                        Відкрити правку <ArrowUpRight className="forge-history-icon" aria-hidden="true" />
+                    </a>
+                </Button>
+            </CardFooter>
+        </Card>
     );
 };
 
@@ -788,23 +798,13 @@ export const EditGraphPanel: React.FC<EditGraphPanelProps> = ({ target, visible,
     return (
         <section aria-label="Граф правок" className="forge-history-panel">
             {visibleState.status === 'loading' && (
-                <div role="status" className="forge-history-stage forge-history-loading">
-                    <span className="forge-history-loading-label">Завантаження правок…</span>
-                    <div aria-hidden="true" className="forge-history-loading-search" />
-                    <div aria-hidden="true" className="forge-history-loading-graph">
-                        <span className="forge-history-loading-main" />
-                        <span className="forge-history-loading-branch" />
-                        <span className="forge-history-loading-branch" />
-                    </div>
-                    <div aria-hidden="true" className="forge-history-loading-legend">
-                        <span /><span /><span />
-                    </div>
-                </div>
+                <Skeleton role="status" aria-label="Завантаження правок"
+                    className="forge-history-stage forge-history-loading animate-none" />
             )}
             {visibleState.status === 'error' && (
                 <div className="forge-history-error">
                     <p className="forge-history-denied">{visibleState.error}</p>
-                    <button type="button" className="forge-history-action" onClick={() => setReloadKey((key) => key + 1)}>Спробувати ще раз</button>
+                    <Button type="button" variant="secondary" size="sm" className="forge-history-action" onClick={() => setReloadKey((key) => key + 1)}>Спробувати ще раз</Button>
                 </div>
             )}
             {visibleState.status === 'ready' && visibleState.graph && (

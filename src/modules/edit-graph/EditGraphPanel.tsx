@@ -271,7 +271,7 @@ const SharedJunctions: React.FC<{
     });
 };
 
-const MAX_ZOOM = 2.5;
+const MAX_ZOOM = 1.2;
 
 const EditGraphView: React.FC<{
     graph: EditGraph;
@@ -298,9 +298,10 @@ const EditGraphView: React.FC<{
     const [overlayInsets, setOverlayInsets] = useState({ top: 0, bottom: 0 });
     const width = graphWidth(leftLane, rightLane);
     const zoom = viewportWidth > 0 ? Math.min(MAX_ZOOM, viewportWidth / width) : 1;
-    const height = GEO.padY * 2 + (nodes.length + 1) * GEO.rowHeight;
     const mainX = nodeX(0, leftLane);
     const mainTop = nodeY(0) - GEO.rowHeight / 2 - 6;
+    // Leave equal space beyond the upper and lower state markers.
+    const height = nodeY(baseRow) + mainTop;
     const nodeById = new Map(nodes.map((node) => [node.edit.edit_id, node]));
     const matchingNodes = nodes.filter((node) =>
         (!groupFilter.length || node.groups.some((group) => groupFilter.includes(group))) && (!statusFilter.length || statusFilter.includes(node.edit.status)),

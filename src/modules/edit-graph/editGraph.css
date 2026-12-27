@@ -71,10 +71,10 @@
     @apply relative isolate min-h-24 min-w-0 flex-1 overflow-hidden rounded-lg border border-border bg-muted/20;
 }
 .forge-history-viewport {
-    @apply absolute inset-0 box-border overflow-auto;
+    @apply absolute inset-0 box-border flex flex-col overflow-auto;
     scrollbar-gutter: stable both-edges;
 }
-.forge-history-canvas { @apply relative mx-auto; }
+.forge-history-canvas { @apply relative m-auto shrink-0; }
 .forge-history-lines { @apply pointer-events-none absolute inset-0; }
 .forge-history-junction { @apply pointer-events-none absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full ring-1 ring-background; }
 .forge-history-stop { @apply absolute flex size-4 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-border bg-background; }

@@ -340,7 +340,7 @@ const EditGraphView: React.FC<{
     const [query, setQuery] = useState('');
     const [searchOpen, setSearchOpen] = useState(false);
     const [zoom, setZoom] = useState(1);
-    const zoomAnchor = useRef<{ x: number; y: number; offsetX?: number; offsetY?: number } | null>(null);
+    const zoomAnchor = useRef<{ x: number; y: number } | null>(null);
     const canvas = useRef<HTMLDivElement>(null);
     const width = graphWidth(laneCount);
     const height = GEO.padY * 2 + (nodes.length + 1) * GEO.rowHeight;
@@ -380,7 +380,7 @@ const EditGraphView: React.FC<{
         avatar.focus({ preventScroll: true });
     };
 
-    const changeZoom = (value: number, fit = false, pointer?: { x: number; y: number }) => {
+    const changeZoom = (value: number, fit = false) => {
         const element = viewport.current;
         const drawing = canvas.current;
         const next = Math.min(2.5, Math.max(fit ? Number.EPSILON : Math.min(0.35, zoom), value));
@@ -388,10 +388,8 @@ const EditGraphView: React.FC<{
         const frame = element.getBoundingClientRect();
         const bounds = drawing.getBoundingClientRect();
         zoomAnchor.current = fit ? { x: width / 2, y: height / 2 } : {
-            x: (frame.left + (pointer?.x ?? element.clientWidth / 2) - bounds.left) / zoom,
-            y: (frame.top + (pointer?.y ?? element.clientHeight / 2) - bounds.top) / zoom,
-            offsetX: pointer?.x,
-            offsetY: pointer?.y,
+            x: (frame.left + element.clientWidth / 2 - bounds.left) / zoom,
+            y: (frame.top + element.clientHeight / 2 - bounds.top) / zoom,
         };
         setZoom(next);
     };
@@ -404,8 +402,8 @@ const EditGraphView: React.FC<{
         const frame = element.getBoundingClientRect();
         const bounds = drawing.getBoundingClientRect();
         element.scrollTo({
-            left: element.scrollLeft + bounds.left - frame.left + anchor.x * zoom - (anchor.offsetX ?? element.clientWidth / 2),
-            top: element.scrollTop + bounds.top - frame.top + anchor.y * zoom - (anchor.offsetY ?? element.clientHeight / 2),
+            left: element.scrollLeft + bounds.left - frame.left + anchor.x * zoom - element.clientWidth / 2,
+            top: element.scrollTop + bounds.top - frame.top + anchor.y * zoom - element.clientHeight / 2,
         });
         zoomAnchor.current = null;
     }, [zoom]);
@@ -427,21 +425,6 @@ const EditGraphView: React.FC<{
             element.scrollLeft = (element.scrollWidth - element.clientWidth) / 2;
         }
     }, [visible, selectedId]);
-
-    useEffect(() => {
-        if (!visible || !viewport.current) return;
-        const element = viewport.current;
-        const wheel = (event: WheelEvent) => {
-            if (!event.deltaY) return;
-            event.preventDefault();
-            const rect = element.getBoundingClientRect();
-            changeZoom(zoom * (event.deltaY < 0 ? 1.1 : 1 / 1.1), false, {
-                x: event.clientX - rect.left, y: event.clientY - rect.top,
-            });
-        };
-        element.addEventListener('wheel', wheel, { passive: false });
-        return () => element.removeEventListener('wheel', wheel);
-    }, [visible, zoom]);
 
     useEffect(() => {
         if (!visible) return;

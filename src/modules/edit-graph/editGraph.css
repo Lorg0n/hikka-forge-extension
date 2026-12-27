@@ -60,9 +60,9 @@
 .forge-history-lines { @apply pointer-events-none absolute inset-0; }
 .forge-history-junction { @apply pointer-events-none absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full ring-1 ring-background; }
 .forge-history-stop { @apply absolute flex size-4 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-border bg-background; }
-.forge-history-details { @apply max-h-[28vh] shrink-0 space-y-2 overflow-auto rounded-lg border border-border bg-muted/20 p-3 text-sm; }
-.forge-history-author { @apply font-medium; }
-.forge-history-fields { @apply flex flex-wrap gap-1.5; }
+.forge-history-details { @apply max-h-[28vh] shrink-0 space-y-3 overflow-auto border-t border-border py-3 text-sm; }
+.forge-history-author { @apply truncate font-medium; }
+.forge-history-fields { @apply flex flex-wrap gap-2 border-l-2 border-border pl-4; }
 .forge-history-field { @apply rounded border border-border px-2 py-0.5 text-xs; }
 .forge-history-sources { @apply mt-1 space-y-1; }
 .forge-history-source-link { @apply underline; }
@@ -176,4 +176,21 @@
 
 .forge-history-node {
     cursor: pointer;
+}
+
+.forge-history-details-row { @apply flex items-center gap-3; }
+.forge-history-details-profile { @apply shrink-0 rounded-md focus-visible:outline-2 focus-visible:outline-ring; }
+.forge-history-details-avatar {
+    @apply flex size-10 shrink-0 items-center justify-center rounded-md bg-muted object-cover font-medium text-muted-foreground;
+}
+.forge-history-details-byline { @apply flex min-w-0 flex-1 flex-col gap-1; }
+.forge-history-details-link {
+    @apply inline-flex h-10 shrink-0 items-center gap-2 rounded-md border border-transparent bg-secondary px-3 font-medium transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring;
+}
+.forge-history-details-link.forge-history-accepted {
+    border-color: color-mix(in srgb, currentColor 25%, transparent);
+    background-color: color-mix(in srgb, currentColor 12%, var(--background));
+}
+.forge-history-details-link.forge-history-accepted:hover {
+    background-color: color-mix(in srgb, currentColor 20%, var(--background));
 }

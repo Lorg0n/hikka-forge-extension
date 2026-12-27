@@ -641,22 +641,37 @@ const EditGraphView: React.FC<{
 const EditDetails: React.FC<{ node: EditGraphNode }> = ({ node }) => {
     const { edit, fields, fieldParents } = node;
     const parents = new Set(Object.values(fieldParents));
+    const authorName = edit.author?.username ?? 'Невідомий автор';
+    const avatar = edit.author?.avatar
+        ? <img className="forge-history-details-avatar" src={edit.author.avatar} alt="" />
+        : <span className="forge-history-details-avatar" aria-hidden="true">{authorName.slice(0, 1)}</span>;
+    const date = new Date(edit.created * 1000);
+
     return (
         <section aria-label="Вибрана правка" className="forge-history-details">
-            <div className="forge-history-row">
-                <div>
-                    <p className="forge-history-author">{edit.author?.username ?? 'Невідомий автор'}</p>
-                    <time className="forge-history-hint" dateTime={new Date(edit.created * 1000).toISOString()}>
-                        {new Date(edit.created * 1000).toLocaleString('uk-UA', { dateStyle: 'medium', timeStyle: 'short' })}
+            <div className="forge-history-details-row">
+                {edit.author?.username ? (
+                    <a className="forge-history-details-profile" href={`/u/${encodeURIComponent(edit.author.username)}`} aria-label={authorName}>
+                        {avatar}
+                    </a>
+                ) : avatar}
+                <div className="forge-history-details-byline">
+                    <p className="forge-history-author" title={authorName}>{authorName}</p>
+                    <time className="forge-history-hint" dateTime={date.toISOString()}>
+                        {date.toLocaleDateString('uk-UA', { day: 'numeric', month: 'short', year: 'numeric' }).replace(/ р\.$/, '')}
+                        {' '}{date.toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' })}
                     </time>
                 </div>
-                <span className={cn('forge-history-status', STATUS_TEXT_CLASSES[edit.status])}>
+                <a className={cn('forge-history-details-link', STATUS_TEXT_CLASSES[edit.status])}
+                    href={`/edit/${edit.edit_id}`} aria-label={`Відкрити правку: ${getStatusLabel(edit.status)}`}>
                     <StatusIcon status={edit.status} /> {getStatusLabel(edit.status)}
-                </span>
+                </a>
             </div>
-            <div className="forge-history-fields">
-                {fields.map((field) => <span key={field} className="forge-history-field">{getFieldLabel(field)}</span>)}
-            </div>
+            {fields.length > 0 && (
+                <div className="forge-history-fields">
+                    {fields.map((field) => <span key={field} className="forge-history-field">{getFieldLabel(field)}</span>)}
+                </div>
+            )}
             {parents.size > 1 && (
                 <details className="forge-history-hint">
                     <summary className="forge-history-summary">Імовірні джерела змін</summary>
@@ -670,7 +685,6 @@ const EditDetails: React.FC<{ node: EditGraphNode }> = ({ node }) => {
                     </ul>
                 </details>
             )}
-            <a className="forge-history-action" href={`/edit/${edit.edit_id}`}>Відкрити правку</a>
         </section>
     );
 };

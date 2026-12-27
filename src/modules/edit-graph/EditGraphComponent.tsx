@@ -1,19 +1,18 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { ChipTabs, type ChipTabOption } from '@/components/ui/chip-tabs';
 
-import { EditGraphDialog, type EditGraphTarget } from './EditGraphDialog';
-
-const BUTTON_MARKER = 'data-hikka-forge-edit-graph-button';
+import { EditGraphPanel, type EditGraphTarget } from './EditGraphPanel';
 
 const SHEET_CONTENT_SELECTOR = 'div[data-slot="sheet-content"]';
 const SHEET_TITLE_SELECTOR = '[data-slot="sheet-title"]';
 const SHEET_FOOTER_SELECTOR = '[data-slot="sheet-footer"]';
+const LIST_BODY_ATTRIBUTE = 'data-hikka-forge-edit-list-body';
 
-const GIT_BRANCH_ICON =
-    '<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>';
-
-// Mirrors the sheet's own secondary button so the injection looks native.
-const BUTTON_CLASSES =
-    'inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap text-sm font-medium outline-none transition-all focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 bg-secondary text-secondary-foreground hover:bg-secondary/80 h-10 rounded-md px-3 py-2';
+const HISTORY_TABS: ChipTabOption<'list' | 'graph'>[] = [
+    { value: 'list', label: 'Список' },
+    { value: 'graph', label: 'Граф' },
+];
 
 const CONTENT_SEGMENT_TO_TYPE: Record<string, string> = {
     anime: 'anime',
@@ -60,31 +59,116 @@ const parseSheetTarget = (sheet: HTMLElement): EditGraphTarget | null => {
     return null;
 };
 
+interface HistoryMount {
+    id: number;
+    sheet: HTMLElement;
+    controls: HTMLDivElement;
+    graph: HTMLDivElement;
+    target: EditGraphTarget;
+}
+
+const EditHistory: React.FC<{ mount: HistoryMount }> = ({ mount }) => {
+    const { sheet, controls, graph, target } = mount;
+    const [showGraph, setShowGraph] = useState(false);
+    const [hasOpenedGraph, setHasOpenedGraph] = useState(false);
+    const [selectedId, setSelectedId] = useState<number | null>(null);
+
+    useEffect(() => {
+        sheet.toggleAttribute('data-hikka-forge-edit-graph-mode', showGraph);
+        return () => sheet.removeAttribute('data-hikka-forge-edit-graph-mode');
+    }, [sheet, showGraph]);
+
+    useEffect(() => {
+        const rememberEdit = (event: Event) => {
+            if (!(event.target instanceof Element)) return;
+            const link = event.target.closest<HTMLAnchorElement>(`[${LIST_BODY_ATTRIBUTE}] a[href]`);
+            if (!link || link.origin !== window.location.origin) return;
+            const match = /^\/edit\/(\d+)\/?$/.exec(link.pathname);
+            if (match) setSelectedId(Number(match[1]));
+        };
+        sheet.addEventListener('focusin', rememberEdit);
+        sheet.addEventListener('pointerover', rememberEdit);
+        return () => {
+            sheet.removeEventListener('focusin', rememberEdit);
+            sheet.removeEventListener('pointerover', rememberEdit);
+        };
+    }, [sheet]);
+
+    return (
+        <>
+            {createPortal(
+                <ChipTabs
+                    ariaLabel="Вигляд історії правок"
+                    className="forge-history-tabs"
+                    options={HISTORY_TABS}
+                    value={showGraph ? 'graph' : 'list'}
+                    onValueChange={(tab) => {
+                        if (tab === 'graph') setHasOpenedGraph(true);
+                        setShowGraph(tab === 'graph');
+                    }}
+                />,
+                controls,
+            )}
+            {hasOpenedGraph && createPortal(
+                <div hidden={!showGraph} className="forge-history-body">
+                    <EditGraphPanel target={target} visible={showGraph} selectedId={selectedId} onSelect={setSelectedId} />
+                </div>,
+                graph,
+            )}
+        </>
+    );
+};
+
 const EditGraphComponent: React.FC = () => {
-    const [target, setTarget] = useState<EditGraphTarget | null>(null);
+    const [mount, setMount] = useState<HistoryMount | null>(null);
 
     useEffect(() => {
         let syncFrame: number | null = null;
+        let current: HistoryMount | null = null;
+        let nextMountId = 0;
 
-        const injectButton = (sheet: HTMLElement, sheetTarget: EditGraphTarget) => {
-            const footer = sheet.querySelector<HTMLElement>(SHEET_FOOTER_SELECTOR);
-            if (!footer || footer.querySelector(`[${BUTTON_MARKER}]`)) return;
-
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.setAttribute(BUTTON_MARKER, 'true');
-            button.className = BUTTON_CLASSES;
-            button.title = 'Граф правок';
-            button.innerHTML = `${GIT_BRANCH_ICON}<span>Граф</span>`;
-            button.addEventListener('click', () => setTarget(sheetTarget));
-            footer.append(button);
+        const detach = () => {
+            if (!current) return;
+            current.controls.remove();
+            current.graph.remove();
+            current.sheet.removeAttribute('data-hikka-forge-edit-graph-mode');
+            for (const child of current.sheet.children) child.removeAttribute(LIST_BODY_ATTRIBUTE);
+            current = null;
         };
 
         const sync = () => {
             const sheet = findEditsSheet();
-            if (!sheet) return;
-            const sheetTarget = parseSheetTarget(sheet);
-            if (sheetTarget) injectButton(sheet, sheetTarget);
+            const title = sheet?.querySelector(SHEET_TITLE_SELECTOR);
+            const footer = sheet?.querySelector(SHEET_FOOTER_SELECTOR);
+            const target = sheet && parseSheetTarget(sheet);
+            const headerChild = sheet && Array.from(sheet.children).find((child) => child.contains(title ?? null));
+            const footerChild = sheet && Array.from(sheet.children).find((child) => child.contains(footer ?? null));
+            if (!sheet || !title || !target || !headerChild || !footerChild || headerChild === footerChild) {
+                if (current) {
+                    detach();
+                    setMount(null);
+                }
+                return;
+            }
+
+            if (current?.sheet !== sheet || current.target.slug !== target.slug ||
+                current.target.contentType !== target.contentType || current.controls.previousElementSibling !== title || !current.graph.isConnected) {
+                detach();
+                const controls = document.createElement('div');
+                controls.className = 'forge-history-controls';
+                const graph = document.createElement('div');
+                graph.className = 'forge-history-host';
+                title.after(controls);
+                footerChild.before(graph);
+                current = { id: nextMountId++, sheet, controls, graph, target };
+                setMount(current);
+            }
+
+            for (const child of sheet.children) {
+                const isList = child !== headerChild && child !== footerChild && child !== current.controls && child !== current.graph &&
+                    !child.matches('button, [data-slot="sheet-close"], [data-radix-focus-guard], style, script');
+                child.toggleAttribute(LIST_BODY_ATTRIBUTE, isList);
+            }
         };
 
         const scheduleSync = () => {
@@ -102,13 +186,11 @@ const EditGraphComponent: React.FC = () => {
         return () => {
             observer.disconnect();
             if (syncFrame !== null) cancelAnimationFrame(syncFrame);
-            document
-                .querySelectorAll(`[${BUTTON_MARKER}]`)
-                .forEach((button) => button.remove());
+            detach();
         };
     }, []);
 
-    return <EditGraphDialog target={target} onClose={() => setTarget(null)} />;
+    return mount && <EditHistory key={mount.id} mount={mount} />;
 };
 
 export default EditGraphComponent;

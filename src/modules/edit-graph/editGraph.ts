@@ -49,10 +49,10 @@ export interface EditGraphNode {
 	primaryGroup: FieldGroup;
 	/**
 	 * Inferred ancestors, newest first; BASE_ID means the initial state.
-	 * Trunk (accepted) nodes carry no parents — the main line is implicit.
 	 */
 	parentIds: number[];
-	/** Accepted edits live on the main line (lane 0). */
+	fieldParents: Record<string, number>;
+	/** Accepted edits merge back into the main line. */
 	isTrunk: boolean;
 	lane: number;
 	/** Row index, 0 is the newest edit (row dots and horizontals live here). */
@@ -67,11 +67,8 @@ export interface EditGraphEdge {
 	/** Parent (older) node or BASE_ID. */
 	toId: number;
 	fromLane: number;
-	toLane: number;
 	fromRow: number;
 	toRow: number;
-	/** Group of the child node, used for the edge color. */
-	group: FieldGroup;
 	/** Where the branch starts: the parent's row on main, or the base node. */
 	parent: "node" | "base";
 }
@@ -94,10 +91,10 @@ export const GEO = {
 	nodeSize: 34,
 	nodeRadius: 17,
 	laneWidth: 56,
-	rowHeight: 56,
+	rowHeight: 64,
 	padX: 28,
 	padY: 32,
-	cornerRadius: 14,
+	cornerRadius: 12,
 	dotRadius: 4,
 } as const;
 
@@ -166,15 +163,15 @@ interface PreparedEdit {
  *    (stale or drifted snapshots); approximate with the newest earlier edit
  *    touching the field.
  *
- * Every per-field parent is computed, but only the newest one is kept as the
- * edit's single parent link, so each edit has exactly one branch start. The
+ * The newest inferred parent drives the branch. The panel retains the
+ * sources of individual fields for edits that span multiple versions. The
  * inference is a heuristic — the API does not store explicit dependencies
  * between edits.
  */
 const inferParents = (
 	prepared: PreparedEdit[],
 	targets: PreparedEdit[],
-): Map<number, number[]> => {
+): Map<number, { parentIds: number[]; fieldParents: Record<string, number> }> => {
 	// Oldest first so every candidate parent precedes its children.
 	const ordered = [...prepared].sort(
 		(a, b) => a.edit.created - b.edit.created || a.edit.edit_id - b.edit.edit_id,
@@ -201,6 +198,7 @@ const inferParents = (
 
 		const before = item.edit.before ?? {};
 		let result: number | null = null;
+		let inheritedBase = false;
 
 		if (field in before) {
 			const itemIndex = indexById.get(item.edit.edit_id) ?? 0;
@@ -223,13 +221,14 @@ const inferParents = (
 					const candidateBefore = candidate.edit.before ?? {};
 					if (field in candidateBefore && valueEquals(candidateBefore[field], before[field])) {
 						result = resolveFieldParent(candidate, field);
+						inheritedBase = true;
 						break;
 					}
 				}
 			}
 
 			// 3. Temporal approximation.
-			if (result === null && candidates.length > 0) {
+			if (result === null && !inheritedBase && candidates.length > 0) {
 				result = candidates[0].edit.edit_id;
 			}
 		}
@@ -238,11 +237,13 @@ const inferParents = (
 		return result;
 	};
 
-	const parents = new Map<number, number[]>();
+	const parents = new Map<number, { parentIds: number[]; fieldParents: Record<string, number> }>();
 	for (const item of targets) {
 		const parentIds = new Set<number>();
+		const fieldParents: Record<string, number> = Object.create(null);
 		for (const field of item.fields) {
 			const parentId = resolveFieldParent(item, field);
+			fieldParents[field] = parentId ?? BASE_ID;
 			if (parentId !== null) parentIds.add(parentId);
 		}
 		// Newest first: the first parent drives the primary fork.
@@ -252,56 +253,34 @@ const inferParents = (
 			if (!left || !right) return 0;
 			return right.edit.created - left.edit.created || right.edit.edit_id - left.edit.edit_id;
 		});
-		parents.set(item.edit.edit_id, sorted);
+		parents.set(item.edit.edit_id, { parentIds: sorted, fieldParents });
 	}
 
 	return parents;
 };
 
-/** Route from a parent (older, lower row) to a child (newer, upper row). */
-/**
- * One edit = one branch that leaves the main line at its start point — the
- * parent's row center (or the base node's side edge for branches from
- * "стан 0") — runs horizontally to the edit's lane and climbs vertically.
- * The avatar sits at the vertical middle of the climb (avatarY), threaded on
- * the line — never at a corner or an end.
- *
- * The end half depends on whether the edit merged into the content:
- * - merged (accepted): rounded corner + horizontal back to the main line at
- *   the edit's own row center;
- * - not merged: the climb simply stops at the edit's own row center — the
- *   branch never rejoin main, and the renderer marks the stop with a dot.
- *
- * Returned as two paths split at the avatar center.
- */
+/** Point where a branch leaves the shared horizontal run. */
+export const branchJunctionX = (edge: EditGraphEdge, laneCount: number): number => {
+	const mainX = nodeX(0, laneCount);
+	const laneX = nodeX(edge.fromLane, laneCount);
+	return laneX - Math.sign(laneX - mainX) * GEO.cornerRadius;
+};
+
 export const branchPathsD = (
 	edge: EditGraphEdge,
 	laneCount: number,
-	avatarY: number,
 	merged: boolean,
-): { startD: string; endD: string } => {
-	const x0 = nodeX(0, laneCount);
-	const laneX = nodeX(edge.fromLane, laneCount);
+	offset = 0,
+): string => {
+	const laneX = nodeX(edge.fromLane, laneCount) + offset;
+	const jointX = branchJunctionX(edge, laneCount);
 	const startY = nodeY(edge.toRow);
 	const endY = nodeY(edge.fromRow);
-	const sign = laneX > x0 ? 1 : -1;
-	const corner = GEO.cornerRadius;
-	const startX = edge.parent === "base" ? x0 + sign * GEO.nodeRadius : x0;
-	const startD = [
-		`M ${startX} ${startY}`,
-		`L ${laneX - sign * corner} ${startY}`,
-		`Q ${laneX} ${startY} ${laneX} ${startY - corner}`,
-		`L ${laneX} ${avatarY}`,
-	].join(" ");
-	const endD = merged
-		? [
-			`M ${laneX} ${avatarY}`,
-			`L ${laneX} ${endY + corner}`,
-			`Q ${laneX} ${endY} ${laneX - sign * corner} ${endY}`,
-			`L ${x0} ${endY}`,
-		].join(" ")
-		: [`M ${laneX} ${avatarY}`, `L ${laneX} ${endY}`].join(" ");
-	return { startD, endD };
+	const start = `M ${jointX} ${startY} Q ${laneX} ${startY} ${laneX} ${startY - GEO.cornerRadius}`;
+	const end = merged
+		? `L ${laneX} ${endY + GEO.cornerRadius} Q ${laneX} ${endY} ${jointX} ${endY}`
+		: `L ${laneX} ${endY}`;
+	return `${start} ${end}`;
 };
 
 interface LaneInterval {
@@ -339,7 +318,8 @@ export const buildEditGraph = (edits: EditListItem[]): EditGraph => {
 			fields: item.fields,
 			groups: effectiveGroups,
 			primaryGroup: effectiveGroups[0],
-			parentIds: parents.get(item.edit.edit_id) ?? [],
+			parentIds: parents.get(item.edit.edit_id)?.parentIds ?? [],
+			fieldParents: parents.get(item.edit.edit_id)?.fieldParents ?? {},
 			isTrunk: isTrunk(item.edit),
 			lane: 0,
 			row,
@@ -418,16 +398,13 @@ export const buildEditGraph = (edits: EditListItem[]): EditGraph => {
 		if (parentId === undefined) continue;
 		const parentNode = parentId === BASE_ID ? undefined : nodeById.get(parentId);
 		const parentKind: EditGraphEdge["parent"] = parentId === BASE_ID ? "base" : "node";
-		const toLane = parentKind === "node" ? (parentNode?.lane ?? 0) : 0;
 		const toRow = parentId === BASE_ID ? baseRow : (parentNode?.row ?? baseRow);
 		edges.push({
 			fromId: node.edit.edit_id,
 			toId: parentId,
 			fromLane: node.lane,
-			toLane,
 			fromRow: node.row,
 			toRow,
-			group: node.primaryGroup,
 			parent: parentKind,
 		});
 	}
@@ -443,41 +420,25 @@ export const buildEditGraph = (edits: EditListItem[]): EditGraph => {
 		node.avatarY = (nodeY(node.row) + nodeY(parentRow)) / 2;
 	}
 
-	// Horizontals only ever run at row centers. An avatar sitting exactly on a
-	// row center can be crossed by a foreign horizontal spanning its lane, so
-	// nudge only those avatars by the minimum clearance to the nearest safe Y
-	// inside their own branch span (any off-row-center Y is safe, because
-	// horizontals exist only at row centers). Only merged branches run an end
-	// horizontal back to main — stopped branches just end on their lane.
-	const x0 = nodeX(0, laneCount);
-	const horizontals: { y: number; x1: number; x2: number }[] = [];
+	// Keep avatars clear of neighboring shared runs and their elbows.
+	const mainX = nodeX(0, laneCount);
+	const connectors: { id: number; laneX: number; rowY: number }[] = [];
 	for (const edge of edges) {
 		const laneX = nodeX(edge.fromLane, laneCount);
-		const sign = laneX > x0 ? 1 : -1;
-		const startX = edge.parent === "base" ? x0 + sign * GEO.nodeRadius : x0;
-		horizontals.push({
-			y: nodeY(edge.toRow),
-			x1: Math.min(startX, laneX),
-			x2: Math.max(startX, laneX),
-		});
+		connectors.push({ id: edge.fromId, laneX, rowY: nodeY(edge.toRow) });
 		if (nodeById.get(edge.fromId)?.isTrunk) {
-			horizontals.push({
-				y: nodeY(edge.fromRow),
-				x1: Math.min(x0, laneX),
-				x2: Math.max(x0, laneX),
-			});
+			connectors.push({ id: edge.fromId, laneX, rowY: nodeY(edge.fromRow) });
 		}
 	}
-	const crossesHorizontal = (laneX: number, y: number): boolean =>
-		horizontals.some(
-			(h) =>
-				h.y === y &&
-				h.x1 < laneX + GEO.nodeRadius + 2 &&
-				h.x2 > laneX - GEO.nodeRadius - 2,
+	const crossesConnector = (id: number, x: number, y: number): boolean =>
+		connectors.some(({ id: edgeId, laneX, rowY }) =>
+			edgeId !== id &&
+			Math.abs(y - rowY) < GEO.nodeRadius + 3 &&
+			x >= Math.min(mainX, laneX) && x <= Math.max(mainX, laneX),
 		);
 	for (const node of nodes) {
 		const laneX = nodeX(node.lane, laneCount);
-		if (!crossesHorizontal(laneX, node.avatarY)) continue;
+		if (!crossesConnector(node.edit.edit_id, laneX, node.avatarY)) continue;
 		const parentId = node.parentIds[0];
 		const parentRow =
 			parentId === undefined || parentId === BASE_ID
@@ -497,7 +458,7 @@ export const buildEditGraph = (edits: EditListItem[]): EditGraph => {
 			if (candidate < minY || candidate > maxY) {
 				continue;
 			}
-			if (crossesHorizontal(laneX, candidate)) continue;
+			if (crossesConnector(node.edit.edit_id, laneX, candidate)) continue;
 			const collides = nodes.some(
 				(other) =>
 					other !== node &&
@@ -517,10 +478,11 @@ export const buildEditGraph = (edits: EditListItem[]): EditGraph => {
 	// multicolor conic dot; rows with no colors get no dot at all.
 	const rowColors: FieldGroup[][] = Array.from({ length: baseRow }, () => []);
 	for (const node of nodes) {
-		if (node.isTrunk) rowColors[node.row].push(node.primaryGroup);
+		if (node.isTrunk) rowColors[node.row].push(...node.groups);
 	}
 	for (const edge of edges) {
-		if (edge.parent === "node") rowColors[edge.toRow].push(edge.group);
+		const child = nodeById.get(edge.fromId);
+		if (edge.parent === "node" && child) rowColors[edge.toRow].push(...child.groups);
 	}
 
 	const presentGroups = GROUP_ORDER.filter((group) =>

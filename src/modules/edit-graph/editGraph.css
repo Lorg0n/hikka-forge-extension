@@ -1,0 +1,118 @@
+@reference "../../index.css";
+
+[data-hikka-forge-edit-graph-mode] > [data-hikka-forge-edit-list-body],
+.forge-history-host:empty,
+.forge-history-host:has(> [hidden]) {
+    display: none !important;
+}
+
+[data-slot="sheet-header"]:has(> .forge-history-controls) {
+    --forge-history-tab-accent: #78a8ff;
+    flex: none;
+    gap: 0;
+    padding: 0;
+    background: color-mix(in srgb, var(--foreground) 3%, var(--background));
+    text-align: start;
+}
+
+[data-slot="sheet-header"]:has(> .forge-history-controls) > [data-slot="sheet-title"] {
+    padding: 1rem 3.75rem 1rem 1rem;
+    font-size: 1.25rem;
+    line-height: 1.75rem;
+    font-weight: 700;
+}
+
+.forge-history-controls {
+    min-width: 0;
+    padding: 0.75rem 1rem;
+    border-top: 1px solid var(--border);
+}
+
+[data-slot="sheet-content"] > .forge-history-controls {
+    border-top: 0;
+}
+.forge-history-host { @apply min-h-0 flex-1; }
+.forge-history-toggle, .forge-history-action {
+    @apply inline-flex h-8 cursor-pointer items-center justify-center gap-2 rounded-md px-2.5 text-sm font-medium hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring;
+}
+
+.forge-history-action {
+    @apply bg-secondary text-secondary-foreground;
+}
+
+.forge-history-node[aria-pressed="true"] { @apply outline-2 outline-offset-2 outline-ring; }
+
+.forge-history-node { @apply absolute block rounded-full transition-transform duration-150 hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring; }
+.forge-history-node-ring { @apply flex size-full rounded-full p-[3px] shadow-sm; }
+.forge-history-avatar-frame { @apply flex size-full rounded-full bg-background p-[2px]; }
+.forge-history-avatar-image { @apply size-full rounded-full bg-muted object-cover; }
+.forge-history-avatar-fallback { @apply flex size-full items-center justify-center rounded-full bg-muted text-xs font-medium uppercase text-muted-foreground; }
+.forge-history-base-node { @apply flex size-full items-center justify-center rounded-full border-[3px] border-dashed border-muted-foreground/40 bg-muted text-muted-foreground; }
+.forge-history-base-label { @apply pointer-events-none absolute -translate-x-1/2 whitespace-nowrap text-[10px] leading-3 text-muted-foreground; }
+.forge-history-row { @apply flex flex-wrap items-center justify-between gap-2; }
+.forge-history-legend { @apply flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground; }
+.forge-history-legend-item { @apply inline-flex items-center gap-1.5; }
+.forge-history-swatch { @apply size-2 rounded-full; }
+.forge-history-hint { @apply text-xs text-muted-foreground; }
+.forge-history-summary { @apply w-fit cursor-pointer; }
+.forge-history-legend-copy { @apply mt-2; }
+.forge-history-legend-statuses { @apply mt-2 flex flex-wrap gap-3; }
+.forge-history-status { @apply inline-flex items-center gap-1; }
+.forge-history-viewport { @apply min-h-24 flex-1 overflow-auto rounded-lg border border-border bg-muted/20; }
+.forge-history-canvas { @apply relative mx-auto; }
+.forge-history-lines { @apply pointer-events-none absolute inset-0; }
+.forge-history-junction { @apply pointer-events-none absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full ring-1 ring-background; }
+.forge-history-stop { @apply absolute flex size-4 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-border bg-background; }
+.forge-history-details { @apply max-h-[28vh] shrink-0 space-y-2 overflow-auto rounded-lg border border-border bg-muted/20 p-3 text-sm; }
+.forge-history-author { @apply font-medium; }
+.forge-history-fields { @apply flex flex-wrap gap-1.5; }
+.forge-history-field { @apply rounded border border-border px-2 py-0.5 text-xs; }
+.forge-history-sources { @apply mt-1 space-y-1; }
+.forge-history-source-link { @apply underline; }
+.forge-history-panel { @apply flex h-full min-h-0 flex-col gap-2 pb-3; }
+.forge-history-loading { @apply flex h-48 flex-col items-center justify-center gap-3 text-sm text-muted-foreground; }
+.forge-history-loader { @apply size-6 animate-spin; }
+.forge-history-error { @apply flex h-48 flex-col items-center justify-center gap-3 text-sm; }
+.forge-history-denied { @apply text-destructive; }
+.forge-history-empty { @apply py-12 text-center text-sm text-muted-foreground; }
+/* The history panel sits outside the extension's shadow root. */
+.forge-history-tabs {
+    @apply flex gap-2 overflow-x-auto;
+    margin-right: 0;
+    padding: 0;
+    scrollbar-width: none;
+}
+
+.forge-history-tabs [role="tab"] {
+    @apply inline-flex h-8 shrink-0 cursor-pointer items-center rounded-md border border-transparent px-3.5 text-sm font-medium transition-colors;
+    background: color-mix(in srgb, var(--secondary) 40%, transparent);
+    color: var(--muted-foreground);
+}
+
+.forge-history-tabs [role="tab"]:hover {
+    background: var(--accent);
+}
+
+.forge-history-tabs [role="tab"][aria-selected="true"] {
+    --forge-history-active-blue: var(--forge-history-tab-accent, #78a8ff);
+    border-color: color-mix(in srgb, var(--forge-history-active-blue) 45%, transparent);
+    background: color-mix(in srgb, var(--forge-history-active-blue) 15%, transparent);
+    color: color-mix(in srgb, var(--forge-history-active-blue) 88%, var(--foreground));
+}
+
+.forge-history-tabs [role="tab"][aria-selected="true"]:hover {
+    background: color-mix(in srgb, var(--forge-history-active-blue) 20%, transparent);
+}
+
+.forge-history-tabs [role="tab"]:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+}
+.forge-history-body { @apply h-full min-h-0; }
+.forge-history-closed { @apply text-muted-foreground; }
+
+.forge-history-icon { width: 1rem; height: 1rem; flex-shrink: 0; }
+.forge-history-icon.forge-history-stop-icon { width: .625rem; height: .625rem; }
+.forge-history-icon.forge-history-legend-icon { width: .75rem; height: .75rem; }
+.forge-history-pending { color: var(--warning, #eab308); }
+.forge-history-accepted { color: var(--success, #4ade80); }

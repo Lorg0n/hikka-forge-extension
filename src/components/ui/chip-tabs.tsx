@@ -10,6 +10,7 @@ interface ChipTabsProps<T extends string> {
     value: T;
     onValueChange: (value: T) => void;
     className?: string;
+    ariaLabel?: string;
 }
 
 /**
@@ -20,10 +21,12 @@ function ChipTabs<T extends string>({
     value,
     onValueChange,
     className,
+    ariaLabel,
 }: ChipTabsProps<T>) {
     return (
         <div
             role="tablist"
+            aria-label={ariaLabel}
             aria-orientation="horizontal"
             className={cn(
                 'no-scrollbar -mr-4 flex gap-2 overflow-x-auto pr-4',

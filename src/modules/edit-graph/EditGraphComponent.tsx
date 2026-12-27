@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import logo from '@/assets/logo.svg';
 import { ChipTabs, type ChipTabOption } from '@/components/ui/chip-tabs';
 
 import { EditGraphPanel, type EditGraphTarget } from './EditGraphPanel';
@@ -11,7 +12,7 @@ const LIST_BODY_ATTRIBUTE = 'data-hikka-forge-edit-list-body';
 
 const HISTORY_TABS: ChipTabOption<'list' | 'graph'>[] = [
     { value: 'list', label: 'Список' },
-    { value: 'graph', label: 'Граф' },
+    { value: 'graph', label: 'Граф', icon: <img src={logo} alt="" className="forge-history-icon" /> },
 ];
 
 const CONTENT_SEGMENT_TO_TYPE: Record<string, string> = {

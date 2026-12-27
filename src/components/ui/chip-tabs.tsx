@@ -1,8 +1,10 @@
+import type { ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
 interface ChipTabOption<T extends string> {
     value: T;
     label: string;
+    icon?: ReactNode;
 }
 
 interface ChipTabsProps<T extends string> {
@@ -51,6 +53,7 @@ function ChipTabs<T extends string>({
                                 : 'bg-secondary/40 text-muted-foreground hover:bg-accent',
                         )}
                     >
+                        {option.icon}
                         {option.label}
                     </button>
                 );

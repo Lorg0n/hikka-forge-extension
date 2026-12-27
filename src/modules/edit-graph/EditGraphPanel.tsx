@@ -1,8 +1,8 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowDownToLine, CircleCheck, Database, LoaderCircle, Maximize, Minus, Plus, Search, X } from 'lucide-react';
+import { CircleCheck, Database, LoaderCircle, Search, X } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
-import { fetchContentEdits, type EditListItem, type EditStatus } from '@/services/editService';
+import { fetchContentEdits, type EditStatus } from '@/services/editService';
 import {
     BASE_ID,
     GEO,
@@ -75,11 +75,6 @@ const getStatusLabel = (status: EditStatus): string => STATUS_LABELS[status] ?? 
 const getFieldLabel = (field: string): string => {
     const group = getFieldGroup(field);
     return group === 'other' ? field : getGroupLabel(group);
-};
-
-const getContentTitle = (edit: EditListItem | undefined, slug: string): string => {
-    const content = edit?.content;
-    return content?.title_ua || content?.title_en || content?.title_original || slug;
 };
 
 const StatusIcon: React.FC<{ status: EditStatus; className?: string }> = ({ status, className }) => {
@@ -292,12 +287,12 @@ const EditGraphView: React.FC<{
     const [statusFilter, setStatusFilter] = useState<EditStatus[]>([]);
     const [query, setQuery] = useState('');
     const [searchOpen, setSearchOpen] = useState(false);
-    const [manualZoom, setManualZoom] = useState<number | null>(null);
     const [viewportWidth, setViewportWidth] = useState(0);
-    const zoomAnchor = useRef<{ x: number; y: number } | null>(null);
-    const canvas = useRef<HTMLDivElement>(null);
+    const searchOverlay = useRef<HTMLDivElement>(null);
+    const legendOverlay = useRef<HTMLDivElement>(null);
+    const [overlayInsets, setOverlayInsets] = useState({ top: 0, bottom: 0 });
     const width = graphWidth(leftLane, rightLane);
-    const zoom = manualZoom ?? (viewportWidth > 0 ? Math.min(MAX_ZOOM, viewportWidth / width) : 1);
+    const zoom = viewportWidth > 0 ? Math.min(MAX_ZOOM, viewportWidth / width) : 1;
     const height = GEO.padY * 2 + (nodes.length + 1) * GEO.rowHeight;
     const mainX = nodeX(0, leftLane);
     const mainTop = nodeY(0) - GEO.rowHeight / 2 - 6;
@@ -330,52 +325,34 @@ const EditGraphView: React.FC<{
         const frame = element.getBoundingClientRect();
         const bounds = avatar.getBoundingClientRect();
         element.scrollTo({
-            top: element.scrollTop + bounds.top - frame.top + (bounds.height - element.clientHeight) / 2,
+            top: element.scrollTop + bounds.top - frame.top + (bounds.height - element.clientHeight - overlayInsets.top + overlayInsets.bottom) / 2,
             left: element.scrollLeft + bounds.left - frame.left - element.clientLeft + (bounds.width - element.clientWidth) / 2,
         });
         avatar.focus({ preventScroll: true });
     };
 
-    const changeZoom = (value: number, fit = false) => {
-        const element = viewport.current;
-        const drawing = canvas.current;
-        const next = Math.min(MAX_ZOOM, Math.max(fit ? Number.EPSILON : Math.min(0.35, zoom), value));
-        if (!element || !drawing || next === zoom) return;
-        const frame = element.getBoundingClientRect();
-        const bounds = drawing.getBoundingClientRect();
-        zoomAnchor.current = fit ? { x: width / 2, y: height / 2 } : {
-            x: (frame.left + element.clientLeft + element.clientWidth / 2 - bounds.left) / zoom,
-            y: (frame.top + element.clientHeight / 2 - bounds.top) / zoom,
-        };
-        setManualZoom(next);
-    };
-
     useLayoutEffect(() => {
         const element = viewport.current;
-        if (!visible || !element || manualZoom !== null) return;
+        const search = searchOverlay.current;
+        const legend = legendOverlay.current;
+        if (!visible || !element || !search || !legend) return;
 
-        const updateWidth = () => {
-            if (element.clientWidth > 0) setViewportWidth(element.clientWidth);
+        const updateBounds = () => {
+            if (element.clientWidth === 0) return;
+            setViewportWidth(element.clientWidth);
+            const top = search.offsetTop + search.offsetHeight;
+            const bottom = element.offsetHeight - legend.offsetTop;
+            setOverlayInsets((previous) =>
+                previous.top === top && previous.bottom === bottom ? previous : { top, bottom },
+            );
         };
-        updateWidth();
-        const observer = new ResizeObserver(updateWidth);
+        updateBounds();
+        const observer = new ResizeObserver(updateBounds);
         observer.observe(element);
+        observer.observe(search);
+        observer.observe(legend);
         return () => observer.disconnect();
-    }, [visible, manualZoom]);
-
-    useLayoutEffect(() => {
-        const anchor = zoomAnchor.current;
-        const element = viewport.current;
-        const drawing = canvas.current;
-        if (!anchor || !element || !drawing) return;
-        const frame = element.getBoundingClientRect();
-        const bounds = drawing.getBoundingClientRect();
-        element.scrollTo({
-            left: element.scrollLeft + bounds.left - frame.left - element.clientLeft + anchor.x * zoom - element.clientWidth / 2,
-            top: element.scrollTop + bounds.top - frame.top + anchor.y * zoom - element.clientHeight / 2,
-        });
-        zoomAnchor.current = null;
-    }, [zoom]);
+    }, [visible]);
 
     useEffect(() => {
         if (!visible || !viewport.current) return;
@@ -384,16 +361,16 @@ const EditGraphView: React.FC<{
         if (node) {
             const bounds = node.getBoundingClientRect();
             const frame = element.getBoundingClientRect();
-            if (bounds.top < frame.top || bounds.bottom > frame.bottom || bounds.left < frame.left || bounds.right > frame.right) {
+            if (bounds.top < frame.top + overlayInsets.top || bounds.bottom > frame.bottom - overlayInsets.bottom || bounds.left < frame.left || bounds.right > frame.right) {
                 element.scrollTo({
-                    top: element.scrollTop + bounds.top - frame.top - element.clientHeight / 2,
+                    top: element.scrollTop + bounds.top - frame.top + (bounds.height - element.clientHeight - overlayInsets.top + overlayInsets.bottom) / 2,
                     left: element.scrollLeft + bounds.left - frame.left - element.clientLeft - element.clientWidth / 2,
                 });
             }
         } else {
             element.scrollLeft = (element.scrollWidth - element.clientWidth) / 2;
         }
-    }, [visible, selectedId]);
+    }, [visible, selectedId, overlayInsets]);
 
     useEffect(() => {
         if (!visible) return;
@@ -441,8 +418,8 @@ const EditGraphView: React.FC<{
 
     return (
         <>
-            <div className="forge-history-toolbar">
-                <div className="forge-history-search" onBlur={(event) => {
+            <div className="forge-history-stage">
+                <div ref={searchOverlay} className="forge-history-search" onBlur={(event) => {
                     if (!event.currentTarget.contains(event.relatedTarget)) setSearchOpen(false);
                 }} onKeyDown={(event) => {
                     if (event.key === 'Escape' && searchOpen) {
@@ -478,126 +455,118 @@ const EditGraphView: React.FC<{
                         </div>
                     )}
                 </div>
-                <div className="forge-history-tool-buttons" role="group" aria-label="Керування графом">
-                    <button type="button" className="forge-history-tool" disabled={zoom >= MAX_ZOOM} title="Збільшити" aria-label="Збільшити"
-                        onClick={() => changeZoom(zoom * 1.2)}><Plus className="forge-history-icon" /></button>
-                    <button type="button" className="forge-history-tool" disabled={zoom <= 0.35} title="Зменшити" aria-label="Зменшити"
-                        onClick={() => changeZoom(zoom / 1.2)}><Minus className="forge-history-icon" /></button>
-                    <button type="button" className="forge-history-tool" title="Вмістити граф" aria-label="Вмістити граф" onClick={() => {
-                        const element = viewport.current;
-                        if (element) changeZoom(Math.min(element.clientWidth / width, element.clientHeight / height), true);
-                    }}><Maximize className="forge-history-icon" /></button>
-                    <button type="button" className="forge-history-tool" title="До початку" aria-label="До початку" onClick={() => {
-                        const element = viewport.current;
-                        if (element) element.scrollTo({ top: element.scrollHeight, left: (element.scrollWidth - element.clientWidth) / 2 });
-                    }}><ArrowDownToLine className="forge-history-icon" /></button>
-                </div>
-            </div>
-            <div ref={viewport} className="forge-history-viewport" style={{ backgroundSize: `${24 * zoom}px ${24 * zoom}px` }}
-                tabIndex={0} role="region" aria-label="Граф правок" onPointerLeave={() => setPreviewId(null)}
-                onPointerDown={(event) => {
-                    if (event.pointerType !== 'mouse' || (event.button !== 0 && event.button !== 1) ||
-                        !(event.target instanceof Element) || event.target.closest('button, a, .forge-history-edge-hit')) return;
-                    const element = event.currentTarget;
-                    const rect = element.getBoundingClientRect();
-                    if (event.clientX - rect.left >= element.clientWidth || event.clientY - rect.top >= element.clientHeight) return;
-                    event.preventDefault();
-                    drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, left: element.scrollLeft, top: element.scrollTop, moved: false };
-                    element.dataset.dragging = '';
-                    element.setPointerCapture(event.pointerId);
-                }}
-                onPointerMove={(event) => {
-                    const start = drag.current;
-                    if (start?.id !== event.pointerId) return;
-                    if (!start.moved && Math.hypot(event.clientX - start.x, event.clientY - start.y) < 4) return;
-                    start.moved = true;
-                    event.currentTarget.scrollTo(start.left + start.x - event.clientX, start.top + start.y - event.clientY);
-                }}
-                onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag}>
-                <div ref={canvas} className="forge-history-canvas" style={{ width, height, zoom }}>
-                    <svg className="forge-history-lines" width={width} height={height} aria-label="Зв’язки між правками">
-                        <line x1={mainX} y1={nodeY(baseRow)} x2={mainX} y2={mainTop}
-                            stroke="var(--muted-foreground)" strokeOpacity={0.45} strokeWidth={3} />
-                        <SharedJunctions graph={graph} activeId={activeId} isDimmed={isDimmed} onSelect={(participants) => {
-                            const index = participants.findIndex((node) => node.edit.edit_id === selectedId);
-                            if (index >= 0) clearSelection();
-                            else toggleSelection(participants[0].edit.edit_id);
-                        }} />
-                        {orderedEdges.map((edge) => {
-                            const child = nodeById.get(edge.fromId);
-                            if (!child) return null;
-                            const active = edge.fromId === activeId;
-                            const endX = child.isTrunk ? mainX : nodeX(edge.fromLane, leftLane);
-                            return (
-                                <g key={edge.fromId} className={isDimmed(edge.fromId) ? "forge-history-dimmed" : undefined} opacity={active ? 1 : 0.85}>
-                                    {child.groups.map((group, index) => {
-                                        const offset = (index - (child.groups.length - 1) / 2) * 2.8;
-                                        const path = branchPathsD(edge, leftLane, child.isTrunk, offset);
-                                        return <path key={group} d={path} fill="none" stroke={getBranchColor(group, child.edit.status)}
-                                            strokeWidth={child.groups.length === 1 ? (active ? 3.5 : 2.5) : 2} strokeLinecap="round" strokeLinejoin="round" />;
-                                    })}
-                                    <path className="forge-history-edge-hit" d={branchPathsD(edge, leftLane, child.isTrunk)}
-                                        fill="none" stroke="transparent" strokeWidth={14} role="button" tabIndex={0}
-                                        aria-pressed={edge.fromId === selectedId}
-                                        aria-label={`Гілка правки #${edge.fromId} · ${child.edit.author?.username ?? ''}`}
-                                        onClick={() => toggleSelection(edge.fromId)}
-                                        onKeyDown={(event) => {
-                                            if (event.key === 'Enter' || event.key === ' ') {
-                                                event.preventDefault();
-                                                toggleSelection(edge.fromId);
-                                            }
-                                        }} />
-                                    {active && (
-                                        <g pointerEvents="none">
-                                            <circle cx={nodeX(edge.toLane, leftLane)} cy={nodeY(edge.toRow)} r={edge.parent === 'base' ? GEO.nodeRadius + 2 : 7} fill="none" stroke="var(--foreground)" />
-                                            <circle cx={endX} cy={nodeY(edge.fromRow)} r={8} fill="none" stroke="var(--foreground)" />
-                                        </g>
-                                    )}
-                                </g>
-                            );
+                <div ref={viewport} className="forge-history-viewport" style={{
+                        backgroundSize: `${24 * zoom}px ${24 * zoom}px`,
+                        paddingBlock: `${overlayInsets.top}px ${overlayInsets.bottom}px`,
+                        scrollPaddingBlock: `${overlayInsets.top}px ${overlayInsets.bottom}px`,
+                    }}
+                    tabIndex={0} role="region" aria-label="Граф правок" onPointerLeave={() => setPreviewId(null)}
+                    onPointerDown={(event) => {
+                        if (event.pointerType !== 'mouse' || (event.button !== 0 && event.button !== 1) ||
+                            !(event.target instanceof Element) || event.target.closest('button, a, .forge-history-edge-hit')) return;
+                        const element = event.currentTarget;
+                        const rect = element.getBoundingClientRect();
+                        if (event.clientX - rect.left >= element.clientWidth || event.clientY - rect.top >= element.clientHeight) return;
+                        event.preventDefault();
+                        drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, left: element.scrollLeft, top: element.scrollTop, moved: false };
+                        element.dataset.dragging = '';
+                        element.setPointerCapture(event.pointerId);
+                    }}
+                    onPointerMove={(event) => {
+                        const start = drag.current;
+                        if (start?.id !== event.pointerId) return;
+                        if (!start.moved && Math.hypot(event.clientX - start.x, event.clientY - start.y) < 4) return;
+                        start.moved = true;
+                        event.currentTarget.scrollTo(start.left + start.x - event.clientX, start.top + start.y - event.clientY);
+                    }}
+                    onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag}>
+                    <div className="forge-history-canvas" style={{ width, height, zoom }}>
+                        <svg className="forge-history-lines" width={width} height={height} aria-label="Зв’язки між правками">
+                            <line x1={mainX} y1={nodeY(baseRow)} x2={mainX} y2={mainTop}
+                                stroke="var(--muted-foreground)" strokeOpacity={0.45} strokeWidth={3} />
+                            <SharedJunctions graph={graph} activeId={activeId} isDimmed={isDimmed} onSelect={(participants) => {
+                                const index = participants.findIndex((node) => node.edit.edit_id === selectedId);
+                                if (index >= 0) clearSelection();
+                                else toggleSelection(participants[0].edit.edit_id);
+                            }} />
+                            {orderedEdges.map((edge) => {
+                                const child = nodeById.get(edge.fromId);
+                                if (!child) return null;
+                                const active = edge.fromId === activeId;
+                                const endX = child.isTrunk ? mainX : nodeX(edge.fromLane, leftLane);
+                                return (
+                                    <g key={edge.fromId} className={isDimmed(edge.fromId) ? "forge-history-dimmed" : undefined} opacity={active ? 1 : 0.85}>
+                                        {child.groups.map((group, index) => {
+                                            const offset = (index - (child.groups.length - 1) / 2) * 2.8;
+                                            const path = branchPathsD(edge, leftLane, child.isTrunk, offset);
+                                            return <path key={group} d={path} fill="none" stroke={getBranchColor(group, child.edit.status)}
+                                                strokeWidth={child.groups.length === 1 ? (active ? 3.5 : 2.5) : 2} strokeLinecap="round" strokeLinejoin="round" />;
+                                        })}
+                                        <path className="forge-history-edge-hit" d={branchPathsD(edge, leftLane, child.isTrunk)}
+                                            fill="none" stroke="transparent" strokeWidth={14} role="button" tabIndex={0}
+                                            aria-pressed={edge.fromId === selectedId}
+                                            aria-label={`Гілка правки #${edge.fromId} · ${child.edit.author?.username ?? ''}`}
+                                            onClick={() => toggleSelection(edge.fromId)}
+                                            onKeyDown={(event) => {
+                                                if (event.key === 'Enter' || event.key === ' ') {
+                                                    event.preventDefault();
+                                                    toggleSelection(edge.fromId);
+                                                }
+                                            }} />
+                                        {active && (
+                                            <g pointerEvents="none">
+                                                <circle cx={nodeX(edge.toLane, leftLane)} cy={nodeY(edge.toRow)} r={edge.parent === 'base' ? GEO.nodeRadius + 2 : 7} fill="none" stroke="var(--foreground)" />
+                                                <circle cx={endX} cy={nodeY(edge.fromRow)} r={8} fill="none" stroke="var(--foreground)" />
+                                            </g>
+                                        )}
+                                    </g>
+                                );
+                            })}
+                        </svg>
+                        {nodes.map((node) => {
+                            const groups = [...new Set(rowColors[node.row] ?? [])];
+                            if (groups.length === 0) return null;
+                            return <span key={node.row} className="forge-history-junction"
+                                style={{ left: mainX, top: nodeY(node.row), background: ringBackground(groups) }} />;
                         })}
-                    </svg>
-                    {nodes.map((node) => {
-                        const groups = [...new Set(rowColors[node.row] ?? [])];
-                        if (groups.length === 0) return null;
-                        return <span key={node.row} className="forge-history-junction"
-                            style={{ left: mainX, top: nodeY(node.row), background: ringBackground(groups) }} />;
-                    })}
-                    {nodes.filter((node) => !node.isTrunk).map((node) => (
-                        <span key={node.row} title={getStatusLabel(node.edit.status)}
-                            className={cn('forge-history-stop', isDimmed(node.edit.edit_id) && 'forge-history-dimmed',
-                                STATUS_TEXT_CLASSES[node.edit.status] ?? 'forge-history-closed')}
-                            style={{ left: nodeX(node.lane, leftLane), top: nodeY(node.row),
-                                borderColor: STATUS_BADGE_COLORS[node.edit.status] }}>
-                            <StatusIcon status={node.edit.status} className="forge-history-stop-icon" />
-                        </span>
-                    ))}
-                    <StateNodeView x={mainX} y={nodeY(baseRow)} href={contentHref} />
-                    <StateNodeView x={mainX} y={mainTop} href={contentHref} current />
-                    {nodes.map((node) => (
-                        <EditNodeView key={node.edit.edit_id} node={node} leftLane={leftLane}
-                            dimmed={isDimmed(node.edit.edit_id)} selected={node.edit.edit_id === selectedId} onSelect={() => toggleSelection(node.edit.edit_id)}
-                            onPreview={setPreviewId} onFocusNode={setFocusedId} />
-                    ))}
+                        {nodes.filter((node) => !node.isTrunk).map((node) => (
+                            <span key={node.row} title={getStatusLabel(node.edit.status)}
+                                className={cn('forge-history-stop', isDimmed(node.edit.edit_id) && 'forge-history-dimmed',
+                                    STATUS_TEXT_CLASSES[node.edit.status] ?? 'forge-history-closed')}
+                                style={{ left: nodeX(node.lane, leftLane), top: nodeY(node.row),
+                                    borderColor: STATUS_BADGE_COLORS[node.edit.status] }}>
+                                <StatusIcon status={node.edit.status} className="forge-history-stop-icon" />
+                            </span>
+                        ))}
+                        <StateNodeView x={mainX} y={nodeY(baseRow)} href={contentHref} />
+                        <StateNodeView x={mainX} y={mainTop} href={contentHref} current />
+                        {nodes.map((node) => (
+                            <EditNodeView key={node.edit.edit_id} node={node} leftLane={leftLane}
+                                dimmed={isDimmed(node.edit.edit_id)} selected={node.edit.edit_id === selectedId} onSelect={() => toggleSelection(node.edit.edit_id)}
+                                onPreview={setPreviewId} onFocusNode={setFocusedId} />
+                        ))}
+                    </div>
+                </div>
+                <div ref={legendOverlay} className="forge-history-legend-overlay">
+                    {filtering && matchingNodes.length === 0 && <p className="forge-history-filter-empty forge-history-hint" role="status">За цими фільтрами правок немає</p>}
+                    <div className="forge-history-legend-bar" role="group" aria-label="Фільтри правок">
+                        {graph.presentGroups.map((group) => (
+                            <button key={`group:${group}`} type="button" className="forge-history-legend-item" aria-pressed={groupFilter.includes(group)}
+                                onClick={() => { setGroupFilter((current) => current.includes(group) ? current.filter((value) => value !== group) : [...current, group]); setPreviewId(null); setFocusedId(null); }}>
+                                <span className="forge-history-swatch" style={{ background: getGroupColor(group) }} />
+                                <span className="forge-history-legend-label">{getGroupLabel(group)}</span>
+                            </button>
+                        ))}
+                        {statuses.map((status) => (
+                            <button key={`status:${status}`} type="button" className="forge-history-legend-item" aria-pressed={statusFilter.includes(status)}
+                                onClick={() => { setStatusFilter((current) => current.includes(status) ? current.filter((value) => value !== status) : [...current, status]); setPreviewId(null); setFocusedId(null); }}>
+                                <StatusIcon status={status} className={cn('forge-history-legend-icon', STATUS_TEXT_CLASSES[status])} />
+                                <span className="forge-history-legend-label">{getStatusLabel(status)}</span>
+                            </button>
+                        ))}
+                    </div>
                 </div>
             </div>
-            <div className="forge-history-legend-bar" role="group" aria-label="Фільтри правок">
-                {graph.presentGroups.map((group) => (
-                    <button key={`group:${group}`} type="button" className="forge-history-legend-item" aria-pressed={groupFilter.includes(group)}
-                        onClick={() => { setGroupFilter((current) => current.includes(group) ? current.filter((value) => value !== group) : [...current, group]); setPreviewId(null); setFocusedId(null); }}>
-                        <span className="forge-history-swatch" style={{ background: getGroupColor(group) }} />
-                        <span className="forge-history-legend-label">{getGroupLabel(group)}</span>
-                    </button>
-                ))}
-                {statuses.map((status) => (
-                    <button key={`status:${status}`} type="button" className="forge-history-legend-item" aria-pressed={statusFilter.includes(status)}
-                        onClick={() => { setStatusFilter((current) => current.includes(status) ? current.filter((value) => value !== status) : [...current, status]); setPreviewId(null); setFocusedId(null); }}>
-                        <StatusIcon status={status} className={cn('forge-history-legend-icon', STATUS_TEXT_CLASSES[status])} />
-                        <span className="forge-history-legend-label">{getStatusLabel(status)}</span>
-                    </button>
-                ))}
-            </div>
-            {filtering && matchingNodes.length === 0 && <p className="forge-history-hint" role="status">За цими фільтрами правок немає</p>}
             {selected && <EditDetails node={selected} />}
         </>
     );
@@ -660,7 +629,6 @@ interface LoadState {
     error: string | null;
     truncated: boolean;
     total: number;
-    contentTitle: string;
     /** Target the state was loaded for; guards against stale flashes. */
     key: string | null;
 }
@@ -673,7 +641,6 @@ export const EditGraphPanel: React.FC<EditGraphPanelProps> = ({ target, visible,
         error: null,
         truncated: false,
         total: 0,
-        contentTitle: '',
         key: null,
     });
     const [reloadKey, setReloadKey] = useState(0);
@@ -692,7 +659,6 @@ export const EditGraphPanel: React.FC<EditGraphPanelProps> = ({ target, visible,
                     error: null,
                     truncated: result.truncated,
                     total: result.total,
-                    contentTitle: getContentTitle(result.edits[0], target.slug),
                     key: targetKey,
                 });
             })
@@ -738,7 +704,6 @@ export const EditGraphPanel: React.FC<EditGraphPanelProps> = ({ target, visible,
                     <p className="forge-history-empty">Правок ще немає</p>
                 ) : (
                     <>
-                        <p className="forge-history-hint">{visibleState.contentTitle} · {editCountLabel(visibleState.total)}</p>
                         <EditGraphView graph={visibleState.graph} target={target} visible={visible} selectedId={selectedId} onSelect={onSelect} />
                         {visibleState.truncated && (
                             <p className="forge-history-hint">

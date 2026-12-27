@@ -67,8 +67,13 @@
 .forge-history-row { @apply flex flex-wrap items-center justify-between gap-2; }
 .forge-history-hint { @apply text-xs text-muted-foreground; }
 .forge-history-status { @apply inline-flex items-center gap-1; }
-.forge-history-viewport { @apply min-h-24 min-w-0 flex-1 overflow-auto rounded-lg border border-border bg-muted/20;
-    scrollbar-gutter: stable both-edges; }
+.forge-history-stage {
+    @apply relative isolate min-h-24 min-w-0 flex-1 overflow-hidden rounded-lg border border-border bg-muted/20;
+}
+.forge-history-viewport {
+    @apply absolute inset-0 box-border overflow-auto;
+    scrollbar-gutter: stable both-edges;
+}
 .forge-history-canvas { @apply relative mx-auto; }
 .forge-history-lines { @apply pointer-events-none absolute inset-0; }
 .forge-history-junction { @apply pointer-events-none absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full ring-1 ring-background; }
@@ -80,7 +85,7 @@
 .forge-history-sources { @apply mt-1 space-y-1; }
 .forge-history-source-link { @apply underline; }
 .forge-history-panel {
-    @apply flex h-full min-h-0 min-w-0 flex-col gap-2 pb-3;
+    @apply flex h-full min-h-0 min-w-0 flex-col gap-2;
     --forge-history-denied-color: #ef4444;
 }
 .forge-history-loading { @apply flex h-48 flex-col items-center justify-center gap-3 text-sm text-muted-foreground; }
@@ -131,14 +136,9 @@
 .forge-history-accepted { color: #15803d; }
 .dark .forge-history-accepted { color: #4ade80; }
 
-.forge-history-toolbar { @apply flex shrink-0 flex-wrap items-center justify-between gap-2; }
-.forge-history-tool-buttons { @apply ml-auto flex shrink-0 gap-2; }
-.forge-history-tool {
-    @apply inline-flex size-8 cursor-pointer items-center justify-center rounded-lg border border-border bg-background text-foreground transition-colors hover:bg-accent disabled:cursor-default disabled:opacity-40;
-}
-.forge-history-search { @apply relative min-w-32 flex-1; }
+.forge-history-search { @apply absolute inset-x-2 top-2 z-20 max-w-80 sm:inset-x-4 sm:top-4; }
 .forge-history-search-field {
-    @apply flex h-8 items-center gap-2 rounded-lg border border-border bg-background px-2.5 text-muted-foreground;
+    @apply flex h-8 items-center gap-2 rounded-lg border border-border bg-background/80 px-2.5 text-muted-foreground shadow-xs backdrop-blur-sm;
 }
 .forge-history-search-field:focus-within { @apply border-ring; }
 .forge-history-search-field input {
@@ -148,13 +148,20 @@
 .forge-history-search-clear { @apply grid cursor-pointer place-items-center rounded text-muted-foreground hover:text-foreground; }
 .forge-history-search-results {
     @apply absolute inset-x-0 top-[calc(100%+0.5rem)] z-20 max-h-56 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-md;
+    max-height: min(14rem, 30dvh);
 }
 .forge-history-search-result {
     @apply flex w-full cursor-pointer flex-col gap-1 rounded-md px-2 py-1.5 text-start text-xs text-foreground hover:bg-accent;
 }
+.forge-history-legend-overlay {
+    @apply pointer-events-none absolute inset-x-2 bottom-2 z-10 flex min-w-0 flex-col items-start gap-1 sm:inset-x-4 sm:bottom-4;
+    max-height: min(9rem, 35%);
+}
+.forge-history-filter-empty {
+    @apply shrink-0 rounded-md border border-border bg-background/90 px-2 py-1 backdrop-blur-sm;
+}
 .forge-history-legend-bar {
-    @apply flex min-w-0 shrink-0 flex-wrap items-start gap-1 overflow-auto rounded-lg border border-border bg-background/80 p-1.5 text-muted-foreground;
-    max-height: min(9rem, 24dvh);
+    @apply pointer-events-auto flex min-h-0 min-w-0 flex-wrap items-start gap-1 overflow-auto rounded-lg border border-border bg-background/80 p-1.5 text-muted-foreground shadow-xs backdrop-blur-sm;
     overscroll-behavior: contain;
 }
 .forge-history-legend-item {
@@ -167,7 +174,6 @@
 .forge-history-swatch { @apply size-2 shrink-0 rounded-full; }
 
 .forge-history-legend-item[aria-pressed="true"] { @apply bg-accent text-accent-foreground; }
-.forge-history-tool:focus-visible,
 .forge-history-legend-item:focus-visible,
 .forge-history-search-result:focus-visible,
 .forge-history-search-clear:focus-visible { @apply outline-2 outline-offset-[-2px] outline-ring; }

@@ -13,7 +13,7 @@ const editGraphModule: ForgeModuleDef = {
     persistent: true,
     category: 'content',
     elementSelector: {
-        selector: 'html',
+        selector: 'body',
         position: 'append',
         hostWidth: 'auto',
         visibleOnly: false,

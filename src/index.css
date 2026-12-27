@@ -209,6 +209,12 @@
   font-family: inherit;
 }
 
+@media (width < 64rem) {
+  :host([data-module-id="user-recommendations"]) {
+    display: none !important;
+  }
+}
+
 .hikka-forge-shadow-root {
   box-sizing: border-box;
   min-width: 0;

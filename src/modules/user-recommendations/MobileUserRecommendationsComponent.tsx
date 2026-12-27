@@ -119,8 +119,8 @@ const MobileUserRecommendationsComponent: React.FC = () => {
                         hidden: panel.hidden,
                     });
                 }
-                panel.hidden = true;
-                panel.style.display = 'none';
+                if (!panel.hidden) panel.hidden = true;
+                if (panel.style.display !== 'none') panel.style.display = 'none';
             }
         };
 
@@ -152,8 +152,9 @@ const MobileUserRecommendationsComponent: React.FC = () => {
         const setActive = (active: boolean, tabList: HTMLElement | null): void => {
             const becameActive = active && !activeRef.current;
             activeRef.current = active;
-            host.hidden = !active;
-            host.style.display = active ? 'block' : 'none';
+            const display = active ? 'block' : 'none';
+            if (host.hidden === active) host.hidden = !active;
+            if (host.style.display !== display) host.style.display = display;
             if (!tabList) return;
 
             if (active) {
@@ -201,33 +202,23 @@ const MobileUserRecommendationsComponent: React.FC = () => {
         };
 
         const sync = (): void => {
-            const tabList = Array.from(document.querySelectorAll<HTMLElement>(TABLIST_SELECTOR)).find(
-                (element) => {
-                    const style = getComputedStyle(element);
-                    return style.display !== 'none' && style.visibility !== 'hidden';
-                },
-            ) ?? null;
-
-            if (!tabList) {
-                host.hidden = true;
-                host.style.display = 'none';
-                recommendationTab = null;
-                return;
-            }
+            const tabList = ui.targetElement.isConnected
+                ? ui.targetElement.querySelector<HTMLElement>(`:scope > ${TABLIST_SELECTOR}`)
+                : null;
 
             if (currentTabList !== tabList) {
                 currentTabList?.removeEventListener('click', handleTabListClick, true);
+                recommendationTab?.remove();
+                setActive(false, null);
+                restoreNativeContent();
+                recommendationTab = null;
                 currentTabList = tabList;
-                currentTabList.addEventListener('click', handleTabListClick, true);
+                currentTabList?.addEventListener('click', handleTabListClick, true);
             }
+            if (!tabList) return;
 
             recommendationTab = ensureRecommendationTab(tabList);
-
-            if (activeRef.current) {
-                setActive(true, tabList);
-            } else {
-                setActive(false, tabList);
-            }
+            setActive(activeRef.current, tabList);
         };
 
         const scheduleSync = (): void => {

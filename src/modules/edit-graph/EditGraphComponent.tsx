@@ -5,9 +5,9 @@ import { ChipTabs, type ChipTabOption } from '@/components/ui/chip-tabs';
 
 import { EditGraphPanel, type EditGraphTarget } from './EditGraphPanel';
 
-const SHEET_CONTENT_SELECTOR = 'div[data-slot="sheet-content"]';
-const SHEET_TITLE_SELECTOR = '[data-slot="sheet-title"]';
-const SHEET_FOOTER_SELECTOR = '[data-slot="sheet-footer"]';
+const SHEET_CONTENT_SELECTOR = 'div[data-slot="sheet-content"], div[data-slot="drawer-popup"][data-open]';
+const SHEET_TITLE_SELECTOR = '[data-slot="sheet-title"], [data-slot="drawer-title"]';
+const SHEET_FOOTER_SELECTOR = '[data-slot="sheet-footer"], [data-slot="drawer-footer"]';
 const LIST_BODY_ATTRIBUTE = 'data-hikka-forge-edit-list-body';
 
 const HISTORY_TABS: ChipTabOption<'list' | 'graph'>[] = [
@@ -65,6 +65,7 @@ interface HistoryMount {
     sheet: HTMLElement;
     controls: HTMLDivElement;
     graph: HTMLDivElement;
+    listParent: HTMLElement;
     target: EditGraphTarget;
 }
 
@@ -133,7 +134,7 @@ const EditGraphComponent: React.FC = () => {
             current.controls.remove();
             current.graph.remove();
             current.sheet.removeAttribute('data-hikka-forge-edit-graph-mode');
-            for (const child of current.sheet.children) child.removeAttribute(LIST_BODY_ATTRIBUTE);
+            for (const child of current.listParent.children) child.removeAttribute(LIST_BODY_ATTRIBUTE);
             current = null;
         };
 
@@ -142,9 +143,10 @@ const EditGraphComponent: React.FC = () => {
             const title = sheet?.querySelector(SHEET_TITLE_SELECTOR);
             const footer = sheet?.querySelector(SHEET_FOOTER_SELECTOR);
             const target = sheet && parseSheetTarget(sheet);
-            const headerChild = sheet && Array.from(sheet.children).find((child) => child.contains(title ?? null));
-            const footerChild = sheet && Array.from(sheet.children).find((child) => child.contains(footer ?? null));
-            if (!sheet || !title || !target || !headerChild || !footerChild || headerChild === footerChild) {
+            const listParent = sheet?.matches('[data-slot="drawer-popup"]') ? footer?.parentElement : sheet;
+            const headerChild = listParent && Array.from(listParent.children).find((child) => child.contains(title ?? null));
+            const footerChild = listParent && Array.from(listParent.children).find((child) => child.contains(footer ?? null));
+            if (!sheet || !title || !target || !listParent || !footerChild || headerChild === footerChild) {
                 if (current) {
                     detach();
                     setMount(null);
@@ -153,7 +155,8 @@ const EditGraphComponent: React.FC = () => {
             }
 
             if (current?.sheet !== sheet || current.target.slug !== target.slug ||
-                current.target.contentType !== target.contentType || current.controls.previousElementSibling !== title || !current.graph.isConnected) {
+                current.target.contentType !== target.contentType || current.controls.previousElementSibling !== title ||
+                current.listParent !== listParent || current.graph.nextElementSibling !== footerChild) {
                 detach();
                 const controls = document.createElement('div');
                 controls.className = 'forge-history-controls';
@@ -161,11 +164,11 @@ const EditGraphComponent: React.FC = () => {
                 graph.className = 'forge-history-host';
                 title.after(controls);
                 footerChild.before(graph);
-                current = { id: nextMountId++, sheet, controls, graph, target };
+                current = { id: nextMountId++, sheet, controls, graph, listParent, target };
                 setMount(current);
             }
 
-            for (const child of sheet.children) {
+            for (const child of listParent.children) {
                 const isList = child !== headerChild && child !== footerChild && child !== current.controls && child !== current.graph &&
                     !child.matches('button, [data-slot="sheet-close"], [data-radix-focus-guard], style, script');
                 child.toggleAttribute(LIST_BODY_ATTRIBUTE, isList);
@@ -181,7 +184,12 @@ const EditGraphComponent: React.FC = () => {
         };
 
         const observer = new MutationObserver(scheduleSync);
-        observer.observe(document.documentElement, { childList: true, subtree: true });
+        observer.observe(document.documentElement, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['data-open'],
+        });
         sync();
 
         return () => {

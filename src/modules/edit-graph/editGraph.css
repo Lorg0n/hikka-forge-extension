@@ -1,6 +1,7 @@
 @reference "../../index.css";
 
 [data-hikka-forge-edit-graph-mode] > [data-hikka-forge-edit-list-body],
+[data-slot="drawer-popup"][data-hikka-forge-edit-graph-mode] [data-hikka-forge-edit-list-body],
 .forge-history-host:empty,
 .forge-history-host:has(> [hidden]) {
     display: none !important;
@@ -32,6 +33,20 @@
     border-top: 0;
 }
 .forge-history-host { @apply min-h-0 flex-1; }
+
+[data-slot="drawer-header"] > .forge-history-controls {
+    padding: 0.75rem 0 0;
+    border-top: 0;
+}
+
+[data-slot="drawer-popup"] .forge-history-host {
+    flex: none;
+    height: 55dvh;
+}
+
+[data-slot="drawer-popup"] .forge-history-viewport {
+    overscroll-behavior: contain;
+}
 .forge-history-action {
     @apply inline-flex h-8 cursor-pointer items-center justify-center gap-2 rounded-md px-2.5 text-sm font-medium hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring;
 }

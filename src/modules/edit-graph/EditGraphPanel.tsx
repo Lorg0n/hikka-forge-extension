@@ -45,6 +45,13 @@ const STATUS_BADGE_COLORS: Record<string, string> = {
     closed: 'var(--muted-foreground)',
 };
 
+const getBranchColor = (group: FieldGroup, status: EditStatus): string => {
+    const fieldColor = GROUP_COLORS[group];
+    if (status === 'denied') return `color-mix(in srgb, #f87171 80%, ${fieldColor})`;
+    if (status === 'closed') return `color-mix(in srgb, #9ca3af 90%, ${fieldColor})`;
+    return fieldColor;
+};
+
 const STATUS_TEXT_CLASSES: Record<string, string> = {
     pending: 'forge-history-pending',
     accepted: 'forge-history-accepted',
@@ -285,7 +292,9 @@ const SharedJunctions: React.FC<{ graph: EditGraph; activeId: number | null }> =
                     const start = index === 0 ? 0 : breaks[index - 1];
                     const participants = members.filter(({ distance }) => distance >= end);
                     const focused = participants.find(({ node }) => node.edit.edit_id === activeId);
-                    const colors = [...new Set((focused ? [focused] : participants).flatMap(({ node }) => node.groups))];
+                    const colors = [...new Set((focused ? [focused] : participants).flatMap(({ node }) =>
+                        node.groups.map((group) => getBranchColor(group, node.edit.status)),
+                    ))];
                     const y = nodeY(row);
                     const x1 = mainX + side * start;
                     const x2 = mainX + side * end;
@@ -294,7 +303,7 @@ const SharedJunctions: React.FC<{ graph: EditGraph; activeId: number | null }> =
                         <g key={end} opacity={activeId === null ? 0.85 : focused ? 1 : 0.25}>
                             {colors.map((color, colorIndex) => (
                                 <line key={color} x1={x1} y1={y} x2={x2} y2={y}
-                                    stroke={GROUP_COLORS[color]} strokeWidth={focused ? 3.5 : 2.5}
+                                    stroke={color} strokeWidth={focused ? 3.5 : 2.5}
                                     strokeDasharray={colors.length > 1 ? `${dash} ${dash * (colors.length - 1)}` : undefined}
                                     strokeDashoffset={colors.length > 1 ? -colorIndex * dash : undefined} />
                             ))}
@@ -369,7 +378,7 @@ const EditGraphView: React.FC<{
             </div>
             <details className="forge-history-hint">
                 <summary className="forge-history-summary">Як читати граф</summary>
-                <p className="forge-history-legend-copy">Сіра лінія — історія твору. Прийняті правки повертаються до неї. Кожен колір гілки відповідає групі змінених полів.</p>
+                <p className="forge-history-legend-copy">Сіра лінія — історія твору. Прийняті правки повертаються до неї. Колір гілки показує групу полів. Відхилені гілки мають червонуватий відтінок, закриті — сірий.</p>
                 <div className="forge-history-legend-statuses">
                     {(['pending', 'closed', 'denied'] as const).map((status) => (
                         <span key={status} className="forge-history-status">
@@ -397,7 +406,7 @@ const EditGraphView: React.FC<{
                                     {child.groups.map((group, index) => {
                                         const offset = (index - (child.groups.length - 1) / 2) * 2.8;
                                         const path = branchPathsD(edge, laneCount, child.isTrunk, offset);
-                                        return <path key={group} d={path} fill="none" stroke={GROUP_COLORS[group]}
+                                        return <path key={group} d={path} fill="none" stroke={getBranchColor(group, child.edit.status)}
                                             strokeWidth={child.groups.length === 1 ? (active ? 3.5 : 2.5) : 2} strokeLinecap="round" strokeLinejoin="round" />;
                                     })}
                                     {active && (

@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowUpRight, CircleCheck, Database, LoaderCircle, Search, X } from 'lucide-react';
+import { ArrowUpRight, CircleCheck, Database, Search, X } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import { fetchContentEdits, type EditStatus } from '@/services/editService';
@@ -788,8 +788,17 @@ export const EditGraphPanel: React.FC<EditGraphPanelProps> = ({ target, visible,
     return (
         <section aria-label="Граф правок" className="forge-history-panel">
             {visibleState.status === 'loading' && (
-                <div role="status" className="forge-history-loading">
-                    <LoaderCircle className="forge-history-loader" /> Завантаження правок…
+                <div role="status" className="forge-history-stage forge-history-loading">
+                    <span className="forge-history-loading-label">Завантаження правок…</span>
+                    <div aria-hidden="true" className="forge-history-loading-search" />
+                    <div aria-hidden="true" className="forge-history-loading-graph">
+                        <span className="forge-history-loading-main" />
+                        <span className="forge-history-loading-branch" />
+                        <span className="forge-history-loading-branch" />
+                    </div>
+                    <div aria-hidden="true" className="forge-history-loading-legend">
+                        <span /><span /><span />
+                    </div>
                 </div>
             )}
             {visibleState.status === 'error' && (

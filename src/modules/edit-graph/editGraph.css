@@ -107,8 +107,46 @@
     @apply flex h-full min-h-0 min-w-0 flex-col gap-2;
     --forge-history-denied-color: #ef4444;
 }
-.forge-history-loading { @apply flex h-48 flex-col items-center justify-center gap-3 text-sm text-muted-foreground; }
-.forge-history-loader { @apply size-6 animate-spin; }
+.forge-history-loading {
+    --forge-history-placeholder: color-mix(in srgb, var(--muted-foreground) 18%, var(--background));
+}
+.forge-history-loading-label { @apply sr-only; }
+.forge-history-loading-search {
+    @apply absolute inset-x-2 top-2 h-8 max-w-80 rounded-lg sm:inset-x-4 sm:top-4;
+    background: var(--forge-history-placeholder);
+}
+.forge-history-loading-graph {
+    @apply absolute inset-0 m-auto h-3/5 w-3/5 max-w-64;
+}
+.forge-history-loading-main {
+    @apply absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2;
+    background: var(--forge-history-placeholder);
+}
+.forge-history-loading-main::before,
+.forge-history-loading-main::after,
+.forge-history-loading-branch::after {
+    @apply absolute size-7 rounded-full content-[''];
+    background: var(--forge-history-placeholder);
+}
+.forge-history-loading-main::before,
+.forge-history-loading-main::after { @apply left-1/2 -translate-x-1/2; }
+.forge-history-loading-main::before { @apply top-0; }
+.forge-history-loading-main::after { @apply bottom-0; }
+.forge-history-loading-branch {
+    @apply absolute top-[20%] left-1/2 h-2/5 w-1/2 rounded-e-xl border-y-2 border-e-2;
+    border-color: var(--forge-history-placeholder);
+}
+.forge-history-loading-branch::after { @apply top-1/2 right-0 translate-x-1/2 -translate-y-1/2; }
+.forge-history-loading-branch:last-child {
+    @apply top-[45%] right-1/2 left-auto rotate-180;
+}
+.forge-history-loading-legend {
+    @apply absolute bottom-2 left-2 flex max-w-[calc(100%-1rem)] gap-2 sm:bottom-4 sm:left-4;
+}
+.forge-history-loading-legend span {
+    @apply h-5 w-16 rounded-md;
+    background: var(--forge-history-placeholder);
+}
 .forge-history-error { @apply flex h-48 flex-col items-center justify-center gap-3 text-sm; }
 .forge-history-denied { color: var(--forge-history-denied-color); }
 .forge-history-empty { @apply py-12 text-center text-sm text-muted-foreground; }

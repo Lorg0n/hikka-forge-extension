@@ -1,5 +1,6 @@
 import React from 'react';
 import { Header, HeaderContainer, HeaderNavButton, HeaderTitle } from '@/components/ui/header';
+import { CONTENT_TYPE } from '@/constants';
 import { FranchiseContentType, GraphNode } from '@/types';
 
 interface RelationsPageHeaderProps {
@@ -7,11 +8,6 @@ interface RelationsPageHeaderProps {
     slug: string;
     contentType: FranchiseContentType;
 }
-
-const contentTypeLabel: Record<FranchiseContentType, string> = {
-    anime: 'Аніме',
-    manga: 'Манґа',
-};
 
 export const RelationsPageHeader: React.FC<RelationsPageHeaderProps> = ({
     currentNode,
@@ -40,7 +36,7 @@ export const RelationsPageHeader: React.FC<RelationsPageHeaderProps> = ({
                                 {title}
                             </HeaderTitle>
                             <p className="mt-1 text-sm text-muted-foreground">
-                                {contentTypeLabel[contentType]}
+                                {CONTENT_TYPE[contentType]}
                             </p>
                         </div>
                     </HeaderContainer>

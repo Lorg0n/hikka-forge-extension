@@ -1,11 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 
 import logo from '@/assets/logo.svg';
 import NotFound from '@/components/ui/not-found';
 import { useContentUI } from '@/contexts/ContentUIContext';
 import { useContentRelations } from '@/hooks/useContentRelations';
 import { RelationsGraph } from '@/modules/relations-page/RelationsGraph';
-import type { FranchiseContentType, GraphNode } from '@/types';
+import type { FranchiseContentType } from '@/types';
 
 const TABLIST_SELECTOR = 'div.no-scrollbar:has(> a[href*="/franchise"])';
 const TAB_MARKER = 'data-hikka-forge-franchise-graph-tab';
@@ -32,7 +32,8 @@ function parseFranchisePath(pathname: string): { contentType: FranchiseContentTy
     if (segments.length < 3) return null;
 
     const [contentType, ...rest] = segments;
-    if ((contentType !== 'anime' && contentType !== 'manga') || rest.at(-1) !== 'franchise') {
+    if (rest.at(-1) !== 'franchise') return null;
+    if (contentType !== 'anime' && contentType !== 'manga' && contentType !== 'novel') {
         return null;
     }
 
@@ -74,23 +75,13 @@ function setTabState(tab: HTMLElement, active: boolean): void {
 
 const ContentRelationsButton: React.FC = () => {
     const ui = useContentUI();
-    const parsed = useMemo(() => parseFranchisePath(window.location.pathname), []);
+    const [pathname, setPathname] = useState(() => window.location.pathname);
+    const parsed = parseFranchisePath(pathname);
     const [active, setActive] = useState(isGraphView);
-    const { nodes, edges, loading, error } = useContentRelations({
-        contentType: parsed?.contentType ?? 'anime',
-        slug: parsed?.slug ?? '',
-    });
-
-    const currentNodeId = useMemo(() => {
-        if (!parsed) return undefined;
-        return nodes.find((node: GraphNode) => (
-            node.type === parsed.contentType && node.slug === parsed.slug
-        ))?.id;
-    }, [nodes, parsed]);
 
     useEffect(() => {
         const host = ui?.host;
-        if (!host || !parsed) return;
+        if (!host) return;
 
         let tabList: HTMLElement | null = null;
         let forgeTab: HTMLAnchorElement | null = null;
@@ -202,6 +193,13 @@ const ContentRelationsButton: React.FC = () => {
         };
 
         const sync = () => {
+            const nextPathname = window.location.pathname;
+            setPathname(nextPathname);
+            if (!parseFranchisePath(nextPathname)) {
+                setActiveView(false);
+                return;
+            }
+
             // The tab labels are the stable contract; class names and wrapper
             // roles changed in Hikka's latest layout. Use "Хронологія" itself
             // and its parent as the insertion row.
@@ -297,9 +295,19 @@ const ContentRelationsButton: React.FC = () => {
             host.hidden = false;
             host.style.display = 'block';
         };
-    }, [parsed, ui]);
+    }, [ui]);
 
-    if (!active || !parsed) return null;
+    return parsed ? <FranchiseGraphPanel key={pathname} active={active} {...parsed} /> : null;
+};
+
+const FranchiseGraphPanel: React.FC<{
+    contentType: FranchiseContentType;
+    slug: string;
+    active: boolean;
+}> = ({ contentType, slug, active }) => {
+    const { nodes, edges, loading, error } = useContentRelations({ contentType, slug });
+
+    if (!active) return null;
 
     if (loading) {
         return <div className="mt-4 h-[min(78svh,900px)] min-h-[420px] animate-pulse rounded-lg bg-secondary/20" />;
@@ -308,6 +316,8 @@ const ContentRelationsButton: React.FC = () => {
     if (error) {
         return <NotFound title="Помилка завантаження" description={error} />;
     }
+
+    const currentNodeId = nodes.find(node => node.type === contentType && node.slug === slug)?.id;
 
     return (
         <RelationsGraph

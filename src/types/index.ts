@@ -202,7 +202,7 @@ export interface AuthCallbackResponse {
     secret: string;
 }
 
-export type FranchiseContentType = 'anime' | 'manga';
+export type FranchiseContentType = 'anime' | 'manga' | 'novel';
 
 export interface GraphNode {
     id: string;

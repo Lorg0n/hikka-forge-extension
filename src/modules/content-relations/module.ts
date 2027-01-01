@@ -8,8 +8,10 @@ const contentRelationsModule: ForgeModuleDef = {
     urlPatterns: [
         'https://hikka.io/anime/*/franchise*=',
         'https://hikka.io/manga/*/franchise*=',
+        'https://hikka.io/novel/*/franchise*=',
         'https://dev.hikka.io/anime/*/franchise*=',
         'https://dev.hikka.io/manga/*/franchise*=',
+        'https://dev.hikka.io/novel/*/franchise*=',
     ],
     enabledByDefault: true,
     // Switching franchise views updates the URL but should not tear down the

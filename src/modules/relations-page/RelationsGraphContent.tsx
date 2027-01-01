@@ -372,7 +372,14 @@ export const RelationsGraphContent: React.FC<RelationsGraphContentProps> = ({ no
         const query = searchQuery.trim().toLowerCase();
         if (!query) return [];
         return layout.nodes
-            .filter(node => node.title.toLowerCase().includes(query) || node.type.includes(query) || String(node.year).includes(query))
+            .filter(node => [
+                node.title,
+                node.type,
+                getContentTypeLabel(node.type),
+                node.format,
+                getMediaTypeLabel(node.format),
+                node.year?.toString(),
+            ].some(value => value?.toLowerCase().includes(query)))
             .sort((left, right) => Number(!left.title.toLowerCase().startsWith(query)) - Number(!right.title.toLowerCase().startsWith(query)))
             .slice(0, 10);
     }, [layout, searchQuery]);

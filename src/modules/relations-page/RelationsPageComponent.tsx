@@ -12,7 +12,7 @@ const parseContentPath = (pathname: string): { contentType: FranchiseContentType
     if (segments.length < 2) return null;
 
     const [type, ...slugParts] = segments;
-    if (type !== 'anime' && type !== 'manga') return null;
+    if (type !== 'anime' && type !== 'manga' && type !== 'novel') return null;
 
     return { contentType: type, slug: slugParts.join('/') };
 };

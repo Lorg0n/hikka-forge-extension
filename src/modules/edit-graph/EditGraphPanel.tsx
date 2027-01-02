@@ -2,9 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight, CircleCheck, Database, Search, X } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardFooter, CardHeader } from '@/components/ui/card';
 import Image from '@/components/ui/image';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -16,12 +14,13 @@ import {
     getGroupColor,
     getGroupLabel,
     buildEditGraph,
+    getEditLineage,
     branchPathsD,
-    branchJunctionX,
+    branchStrokes,
+    groupDotOffsets,
     graphWidth,
     nodeX,
     nodeY,
-    positionEditCard,
     type EditGraph,
     type EditGraphNode,
     type FieldGroup,
@@ -45,19 +44,6 @@ const STATUS_LABELS: Record<string, string> = {
     pending: 'На розгляді',
     denied: 'Відхилено',
     closed: 'Закрито',
-};
-
-const STATUS_BADGE_COLORS: Record<string, string> = {
-    pending: 'var(--warning)',
-    denied: 'var(--forge-history-denied-color)',
-    closed: 'var(--muted-foreground)',
-};
-
-const getBranchColor = (group: FieldGroup, status: EditStatus): string => {
-    const fieldColor = getGroupColor(group);
-    if (status === 'denied') return STATUS_BADGE_COLORS.denied;
-    if (status === 'closed') return `color-mix(in srgb, #9ca3af 90%, ${fieldColor})`;
-    return fieldColor;
 };
 
 const STATUS_TEXT_CLASSES: Record<string, string> = {
@@ -122,15 +108,6 @@ const StatusIcon: React.FC<{ status: EditStatus; className?: string }> = ({ stat
     }
 };
 
-const ringBackground = (groups: FieldGroup[]): string => {
-    if (groups.length === 1) return getGroupColor(groups[0]);
-    const slice = 360 / groups.length;
-    const stops = groups
-        .map((group, index) => `${getGroupColor(group)} ${index * slice}deg ${(index + 1) * slice}deg`)
-        .join(', ');
-    return `conic-gradient(${stops})`;
-};
-
 const EditNodeView: React.FC<{
     node: EditGraphNode;
     leftLane: number;
@@ -142,8 +119,9 @@ const EditNodeView: React.FC<{
 }> = ({ node, leftLane, selected, dimmed, onSelect, onPreview, onFocusNode }) => {
     const { edit, groups, lane } = node;
     const x = nodeX(lane, leftLane);
-    const y = node.avatarY;
-    const r = GEO.nodeRadius;
+    const y = nodeY(node.row);
+    const offsets = groupDotOffsets(groups.length);
+    const height = Math.max(32, offsets[0] * 2 + 14);
     const author = edit.author;
     const statusLabel = getStatusLabel(edit.status);
     const tooltip = [
@@ -171,27 +149,12 @@ const EditNodeView: React.FC<{
                 onBlur={() => onFocusNode(null)}
                 title={tooltip}
                 className={cn("forge-history-node", dimmed && "forge-history-dimmed")}
-                style={{ left: x - r, top: y - r, width: GEO.nodeSize, height: GEO.nodeSize }}
+                style={{ left: x - 12, top: y - height / 2, width: 24, height }}
             >
-                <span
-                    className="forge-history-node-ring"
-                    style={{ background: ringBackground(groups) }}
-                >
-                    <span className="forge-history-avatar-frame">
-                        {author?.avatar ? (
-                            <Image
-                                src={author.avatar}
-                                alt={author.username}
-                                loading="lazy"
-                                className="forge-history-avatar-image"
-                            />
-                        ) : (
-                            <span className="forge-history-avatar-fallback">
-                                {(author?.username ?? '?').slice(0, 1)}
-                            </span>
-                        )}
-                    </span>
-                </span>
+                {groups.map((group, index) => (
+                    <span key={group} className="forge-history-dot" title={getGroupLabel(group)}
+                        style={{ background: getGroupColor(group), width: 10, height: 10, top: height / 2 + offsets[index] }} />
+                ))}
             </Button>
         </>
     );
@@ -213,73 +176,27 @@ const StateNodeView: React.FC<{ x: number; y: number; href: string; current?: bo
     );
 };
 
-interface JunctionMember {
-    node: EditGraphNode;
-    distance: number;
-}
-
-const SharedJunctions: React.FC<{
-    graph: EditGraph;
-    activeId: number | null;
-    isDimmed: (id: number) => boolean;
-    onSelect: (nodes: EditGraphNode[], event: React.MouseEvent<SVGLineElement>) => void;
-}> = ({ graph, activeId, isDimmed, onSelect }) => {
-    const { nodes, edges, leftLane } = graph;
-    const nodeById = new Map(nodes.map((node) => [node.edit.edit_id, node]));
-    const junctions = new Map<string, { row: number; anchorX: number; side: number; members: JunctionMember[] }>();
-
-    for (const edge of edges) {
-        const node = nodeById.get(edge.fromId);
-        if (!node) continue;
-        const endpoints = [{ row: edge.toRow, lane: edge.toLane }];
-        if (node.isTrunk) endpoints.push({ row: edge.fromRow, lane: 0 });
-        for (const { row, lane } of endpoints) {
-            if (lane === edge.fromLane) continue;
-            const anchorX = nodeX(lane, leftLane);
-            const x = branchJunctionX(edge, leftLane, lane);
-            const side = Math.sign(x - anchorX);
-            const key = `${row}:${lane}:${side}`;
-            const junction = junctions.get(key) ?? { row, anchorX, side, members: [] };
-            junction.members.push({ node, distance: Math.abs(x - anchorX) });
-            junctions.set(key, junction);
+const compactFields = (fields: string[]) => {
+    const labels = new Map<string, string[]>();
+    for (const field of fields) {
+        const [kind, language] = getFieldGroup(field).split(':');
+        if (!language || language === 'original') {
+            labels.set(getFieldLabel(field), []);
+            continue;
         }
+        const label = kind === 'title' ? 'Назва' : 'Опис';
+        const languages = labels.get(label) ?? [];
+        languages.push(language.toUpperCase());
+        labels.set(label, languages);
     }
-
-    return Array.from(junctions, ([key, { row, anchorX, side, members }]) => {
-        const breaks = [...new Set(members.map(({ distance }) => distance))].sort((a, b) => a - b);
-        return (
-            <g key={key}>
-                {breaks.map((end, index) => {
-                    const start = index === 0 ? 0 : breaks[index - 1];
-                    const participants = members.filter(({ distance }) => distance >= end);
-                    const focused = participants.find(({ node }) => node.edit.edit_id === activeId);
-                    const colors = [...new Set((focused ? [focused] : participants).flatMap(({ node }) =>
-                        node.groups.map((group) => getBranchColor(group, node.edit.status)),
-                    ))];
-                    const y = nodeY(row);
-                    const x1 = anchorX + side * start;
-                    const x2 = anchorX + side * end;
-                    const dash = 6;
-                    return (
-                        <g key={end} className={participants.every(({ node }) => isDimmed(node.edit.edit_id)) ? "forge-history-dimmed" : undefined} opacity={focused ? 1 : 0.85}>
-                            {colors.map((color, colorIndex) => (
-                                <line key={color} x1={x1} y1={y} x2={x2} y2={y}
-                                    stroke={color} strokeWidth={focused ? 3.5 : 2.5}
-                                    strokeDasharray={colors.length > 1 ? `${dash} ${dash * (colors.length - 1)}` : undefined}
-                                    strokeDashoffset={colors.length > 1 ? -colorIndex * dash : undefined} />
-                            ))}
-                            <line className="forge-history-edge-hit" x1={x1} y1={y} x2={x2} y2={y}
-                                stroke="transparent" strokeWidth={12}
-                                onClick={(event) => onSelect(participants.map(({ node }) => node), event)} />
-                        </g>
-                    );
-                })}
-            </g>
-        );
-    });
+    return [...labels].map(([label, languages]) =>
+        languages.length ? `${label} ${languages.join('/')}` : label,
+    ).join(', ') || 'Правка';
 };
 
-const MAX_ZOOM = 1.2;
+const timestamp = new Intl.DateTimeFormat('uk-UA', {
+    day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit',
+});
 
 const EditGraphView: React.FC<{
     graph: EditGraph;
@@ -288,7 +205,7 @@ const EditGraphView: React.FC<{
     selectedId: number | null;
     onSelect: (id: number | null) => void;
 }> = ({ graph, target, visible, selectedId, onSelect }) => {
-    const { nodes, edges, leftLane, rightLane, baseRow, rowColors } = graph;
+    const { nodes, edges, leftLane, rightLane, baseRow } = graph;
     const viewport = useRef<HTMLDivElement>(null);
     const [previewId, setPreviewId] = useState<number | null>(null);
     const [focusedId, setFocusedId] = useState<number | null>(null);
@@ -297,29 +214,24 @@ const EditGraphView: React.FC<{
     const [query, setQuery] = useState('');
     const [searchOpen, setSearchOpen] = useState(false);
     const [viewportWidth, setViewportWidth] = useState(0);
-    const canvas = useRef<HTMLDivElement>(null);
-    const detailCard = useRef<HTMLDivElement>(null);
-    const [clickAnchor, setClickAnchor] = useState<{ id: number; x: number; y: number } | null>(null);
-    const searchOverlay = useRef<HTMLDivElement>(null);
-    const legendOverlay = useRef<HTMLDivElement>(null);
     const revealedOnOpen = useRef(false);
-    const [overlayInsets, setOverlayInsets] = useState({ top: 0, bottom: 0 });
-    const width = graphWidth(leftLane, rightLane);
-    const zoom = viewportWidth > 0 ? Math.min(MAX_ZOOM, viewportWidth / width) : 1;
+    const labelX = graphWidth(leftLane, rightLane);
+    const width = Math.max(viewportWidth, labelX + 210);
+    const zoom = viewportWidth > 0 ? Math.max(0.87, viewportWidth / width) : 1;
     const mainX = nodeX(0, leftLane);
-    const mainTop = nodeY(0) - GEO.rowHeight / 2 - 6;
+    const mainTop = nodeY(0) - 72;
     // Leave equal space beyond the upper and lower state markers.
-    const height = nodeY(baseRow) + mainTop;
+    const baseY = nodeY(baseRow) - 40;
+    const height = baseY + mainTop;
     const nodeById = new Map(nodes.map((node) => [node.edit.edit_id, node]));
     const matchingNodes = nodes.filter((node) =>
         (!groupFilter.length || node.groups.some((group) => groupFilter.includes(group))) && (!statusFilter.length || statusFilter.includes(node.edit.status)),
     );
     const matchingIds = new Set(matchingNodes.map((node) => node.edit.edit_id));
-    const candidateId = selectedId ?? previewId ?? focusedId;
-    const activeId = candidateId;
-    const selected = selectedId === null ? undefined : nodeById.get(selectedId);
+    const activeId = previewId ?? selectedId ?? focusedId;
+    const lineage = activeId === null ? null : getEditLineage(nodeById, activeId);
     const filtering = groupFilter.length > 0 || statusFilter.length > 0;
-    const isDimmed = (id: number) => activeId !== null ? id !== activeId : filtering && !matchingIds.has(id);
+    const isDimmed = (id: number) => lineage ? !lineage.has(id) : filtering && !matchingIds.has(id);
     const drag = useRef<{ id: number; x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
     const statuses = [...new Set(nodes.map(({ edit }) => edit.status))];
     const searchTerm = query.trim().toLocaleLowerCase('uk-UA');
@@ -331,41 +243,27 @@ const EditGraphView: React.FC<{
     const contentHref = `/${contentSegment}/${target.slug}`;
 
     const selectSearchResult = (node: EditGraphNode) => {
-        setClickAnchor(null);
         onSelect(node.edit.edit_id);
         setSearchOpen(false);
         const element = viewport.current;
-        const avatar = element?.querySelector<HTMLElement>(`[data-edit-graph-node="${node.edit.edit_id}"]`);
-        if (!element || !avatar) return;
+        const marker = element?.querySelector<HTMLElement>(`[data-edit-graph-node="${node.edit.edit_id}"]`);
+        if (!element || !marker) return;
         const frame = element.getBoundingClientRect();
-        const bounds = avatar.getBoundingClientRect();
+        const bounds = marker.getBoundingClientRect();
         element.scrollTo({
-            top: element.scrollTop + bounds.top - frame.top + (bounds.height - element.clientHeight - overlayInsets.top + overlayInsets.bottom) / 2,
+            top: element.scrollTop + bounds.top - frame.top + (bounds.height - element.clientHeight) / 2,
             left: element.scrollLeft + bounds.left - frame.left - element.clientLeft + (bounds.width - element.clientWidth) / 2,
         });
-        avatar.focus({ preventScroll: true });
+        marker.focus({ preventScroll: true });
     };
 
     useLayoutEffect(() => {
         const element = viewport.current;
-        const search = searchOverlay.current;
-        const legend = legendOverlay.current;
-        if (!visible || !element || !search || !legend) return;
-
-        const updateBounds = () => {
-            if (element.clientWidth === 0) return;
-            setViewportWidth(element.clientWidth);
-            const top = search.offsetTop + search.offsetHeight;
-            const bottom = element.offsetHeight - legend.offsetTop;
-            setOverlayInsets((previous) =>
-                previous.top === top && previous.bottom === bottom ? previous : { top, bottom },
-            );
-        };
+        if (!visible || !element) return;
+        const updateBounds = () => setViewportWidth(element.clientWidth);
         updateBounds();
         const observer = new ResizeObserver(updateBounds);
         observer.observe(element);
-        observer.observe(search);
-        observer.observe(legend);
         return () => observer.disconnect();
     }, [visible]);
 
@@ -375,7 +273,7 @@ const EditGraphView: React.FC<{
             return;
         }
         const element = viewport.current;
-        if (!element || overlayInsets.top === 0 || revealedOnOpen.current) return;
+        if (!element || viewportWidth === 0 || revealedOnOpen.current) return;
         revealedOnOpen.current = true;
 
         // Reveal a selection remembered from the list when opening the graph.
@@ -383,57 +281,12 @@ const EditGraphView: React.FC<{
         if (!node) return;
         const bounds = node.getBoundingClientRect();
         const frame = element.getBoundingClientRect();
-        if (bounds.top < frame.top + overlayInsets.top || bounds.bottom > frame.bottom - overlayInsets.bottom) {
+        if (bounds.top < frame.top || bounds.bottom > frame.bottom) {
             element.scrollTo({
-                top: element.scrollTop + bounds.top - frame.top + (bounds.height - element.clientHeight - overlayInsets.top + overlayInsets.bottom) / 2,
+                top: element.scrollTop + bounds.top - frame.top + (bounds.height - element.clientHeight) / 2,
             });
         }
-    }, [visible, selectedId, overlayInsets]);
-
-    useLayoutEffect(() => {
-        const element = viewport.current;
-        const drawing = canvas.current;
-        const card = detailCard.current;
-        if (!visible || !element || !drawing || !card || selectedId === null) return;
-
-        const avatar = drawing.querySelector<HTMLElement>(`[data-edit-graph-node="${selectedId}"]`);
-        const pointer = clickAnchor?.id === selectedId ? clickAnchor : null;
-        const updatePosition = () => {
-            const frame = element.getBoundingClientRect();
-            const drawingBounds = drawing.getBoundingClientRect();
-            const nodeBounds = avatar?.getBoundingClientRect();
-            const anchor = pointer ? {
-                x: drawingBounds.left + pointer.x * zoom - frame.left,
-                y: drawingBounds.top + pointer.y * zoom - frame.top,
-            } : {
-                x: nodeBounds ? nodeBounds.left + nodeBounds.width / 2 - frame.left : frame.width / 2,
-                y: nodeBounds ? nodeBounds.top + nodeBounds.height / 2 - frame.top : frame.height / 2,
-            };
-            const bounds = {
-                left: element.clientLeft + 8,
-                right: element.clientLeft + element.clientWidth - 8,
-                top: overlayInsets.top + 6,
-                bottom: frame.height - overlayInsets.bottom - 6,
-            };
-            const maxHeight = Math.max(0, bounds.bottom - bounds.top);
-            card.style.maxWidth = `${Math.max(0, bounds.right - bounds.left)}px`;
-            card.style.maxHeight = `${maxHeight}px`;
-            const gap = pointer ? 12 : (nodeBounds?.width ?? 0) / 2 + 8;
-            const { left, top } = positionEditCard(anchor, card.getBoundingClientRect(), bounds, gap);
-            card.style.left = `${left}px`;
-            card.style.top = `${top}px`;
-            card.style.visibility = maxHeight > 0 ? 'visible' : 'hidden';
-        };
-        updatePosition();
-        const observer = new ResizeObserver(updatePosition);
-        observer.observe(card);
-        observer.observe(element);
-        element.addEventListener('scroll', updatePosition, { passive: true });
-        return () => {
-            observer.disconnect();
-            element.removeEventListener('scroll', updatePosition);
-        };
-    }, [visible, selectedId, clickAnchor, zoom, overlayInsets]);
+    }, [visible, selectedId, viewportWidth]);
 
     useEffect(() => {
         if (!visible) return;
@@ -460,19 +313,9 @@ const EditGraphView: React.FC<{
         onSelect(null);
     };
 
-    const toggleSelection = (id: number, event?: React.MouseEvent) => {
-        if (selectedId === id) {
-            clearSelection();
-            return;
-        }
-
-        const bounds = canvas.current?.getBoundingClientRect();
-        setClickAnchor(event?.detail && bounds ? {
-            id,
-            x: (event.clientX - bounds.left) / zoom,
-            y: (event.clientY - bounds.top) / zoom,
-        } : null);
-        onSelect(id);
+    const toggleSelection = (id: number) => {
+        if (selectedId === id) clearSelection();
+        else onSelect(id);
     };
 
     const endDrag = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -487,6 +330,13 @@ const EditGraphView: React.FC<{
         delete element.dataset.dragging;
     };
 
+    // Adjacent branches share a junction. Keep it visible if either branch is visible.
+    const junctions = new Map<number, boolean>();
+    for (const edge of edges) {
+        const visibleBranch = !isDimmed(edge.fromId);
+        if (edge.toLane === 0) junctions.set(edge.toRow, visibleBranch || !!junctions.get(edge.toRow));
+        if (edge.mergeRow !== undefined) junctions.set(edge.mergeRow, visibleBranch || !!junctions.get(edge.mergeRow));
+    }
     const orderedEdges = [
         ...edges.filter((edge) => edge.fromId !== activeId),
         ...edges.filter((edge) => edge.fromId === activeId),
@@ -494,7 +344,7 @@ const EditGraphView: React.FC<{
 
     return (
         <div className="forge-history-stage">
-            <div ref={searchOverlay} className="forge-history-search" onBlur={(event) => {
+            <div className="forge-history-search" onBlur={(event) => {
                 if (!event.currentTarget.contains(event.relatedTarget)) setSearchOpen(false);
             }} onKeyDown={(event) => {
                 if (event.key === 'Escape' && searchOpen) {
@@ -530,11 +380,7 @@ const EditGraphView: React.FC<{
                     </div>
                 )}
             </div>
-            <div ref={viewport} className="forge-history-viewport" style={{
-                    backgroundSize: `${24 * zoom}px ${24 * zoom}px`,
-                    paddingBlock: `${overlayInsets.top}px ${overlayInsets.bottom}px`,
-                    scrollPaddingBlock: `${overlayInsets.top}px ${overlayInsets.bottom}px`,
-                }}
+            <div ref={viewport} className="forge-history-viewport"
                 tabIndex={0} role="region" aria-label="Граф правок" onPointerLeave={() => setPreviewId(null)}
                 onPointerDown={(event) => {
                     const mouse = event.pointerType === 'mouse';
@@ -564,65 +410,99 @@ const EditGraphView: React.FC<{
                     }
                 }}
                 onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag}>
-                <div ref={canvas} className="forge-history-canvas" style={{ width, height, zoom }}>
+                <div className="forge-history-canvas" style={{ width, height, zoom }}>
                     <svg className="forge-history-lines" width={width} height={height} aria-label="Зв’язки між правками">
-                        <line x1={mainX} y1={nodeY(baseRow)} x2={mainX} y2={mainTop}
+                        <line x1={mainX} y1={baseY} x2={mainX} y2={mainTop}
                             stroke="var(--muted-foreground)" strokeOpacity={0.45} strokeWidth={3} />
-                        <SharedJunctions graph={graph} activeId={activeId} isDimmed={isDimmed} onSelect={(participants, event) => {
-                            const index = participants.findIndex((node) => node.edit.edit_id === selectedId);
-                            if (index >= 0) clearSelection();
-                            else toggleSelection(participants[0].edit.edit_id, event);
-                        }} />
                         {orderedEdges.map((edge) => {
                             const child = nodeById.get(edge.fromId);
                             if (!child) return null;
                             const active = edge.fromId === activeId;
-                            const endX = child.isTrunk ? mainX : nodeX(edge.fromLane, leftLane);
+                            const path = branchPathsD(edge, leftLane);
                             return (
-                                <g key={edge.fromId} className={isDimmed(edge.fromId) ? "forge-history-dimmed" : undefined} opacity={active ? 1 : 0.85}>
-                                    {child.groups.map((group, index) => {
-                                        const offset = (index - (child.groups.length - 1) / 2) * 2.8;
-                                        const path = branchPathsD(edge, leftLane, child.isTrunk, offset);
-                                        return <path key={group} d={path} fill="none" stroke={getBranchColor(group, child.edit.status)}
-                                            strokeWidth={child.groups.length === 1 ? (active ? 3.5 : 2.5) : 2} strokeLinecap="round" strokeLinejoin="round" />;
-                                    })}
-                                    <path className="forge-history-edge-hit" d={branchPathsD(edge, leftLane, child.isTrunk)}
+                                <g key={edge.fromId} className={isDimmed(edge.fromId) ? "forge-history-dimmed" : undefined}>
+                                    {branchStrokes(child.groups, child.edit.status === 'pending').map(stroke => (
+                                        <path key={stroke.group} d={path} fill="none" stroke={stroke.color}
+                                            strokeDasharray={stroke.dash} strokeDashoffset={stroke.offset}
+                                            strokeWidth={active ? 3 : 2} strokeLinejoin="round" />
+                                    ))}
+                                    <path className="forge-history-edge-hit" d={path}
                                         fill="none" stroke="transparent" strokeWidth={14} role="button" tabIndex={0}
                                         aria-pressed={edge.fromId === selectedId}
                                         aria-label={`Гілка правки #${edge.fromId} · ${child.edit.author?.username ?? ''}`}
-                                        onClick={(event) => toggleSelection(edge.fromId, event)}
+                                        onClick={() => toggleSelection(edge.fromId)}
                                         onKeyDown={(event) => {
                                             if (event.key === 'Enter' || event.key === ' ') {
                                                 event.preventDefault();
                                                 toggleSelection(edge.fromId);
                                             }
                                         }} />
-                                    {active && (
-                                        <g pointerEvents="none">
-                                            <circle cx={nodeX(edge.toLane, leftLane)} cy={nodeY(edge.toRow)} r={edge.parent === 'base' ? GEO.nodeRadius + 2 : 7} fill="none" stroke="var(--foreground)" />
-                                            <circle cx={endX} cy={nodeY(edge.fromRow)} r={8} fill="none" stroke="var(--foreground)" />
-                                        </g>
-                                    )}
                                 </g>
                             );
                         })}
+                        {Array.from(junctions, ([row, highlighted]) => (
+                            <circle key={row} cx={mainX} cy={nodeY(row)} r={3} fill="var(--muted-foreground)"
+                                className={highlighted ? undefined : "forge-history-dimmed"} />
+                        ))}
                     </svg>
-                    {nodes.map((node) => {
-                        const groups = [...new Set(rowColors[node.row] ?? [])];
-                        if (groups.length === 0) return null;
-                        return <span key={node.row} className="forge-history-junction"
-                            style={{ left: mainX, top: nodeY(node.row), background: ringBackground(groups) }} />;
-                    })}
-                    {nodes.filter((node) => !node.isTrunk).map((node) => (
-                        <span key={node.row} title={getStatusLabel(node.edit.status)}
-                            className={cn('forge-history-stop', isDimmed(node.edit.edit_id) && 'forge-history-dimmed',
-                                STATUS_TEXT_CLASSES[node.edit.status] ?? 'forge-history-closed')}
-                            style={{ left: nodeX(node.lane, leftLane), top: nodeY(node.row),
-                                borderColor: STATUS_BADGE_COLORS[node.edit.status] }}>
-                            <StatusIcon status={node.edit.status} className="forge-history-stop-icon" />
-                        </span>
+                    <span className="forge-history-ref" style={{ left: labelX, top: mainTop }}>main</span>
+                    <span className="forge-history-ref" style={{ left: labelX, top: baseY }}>Початковий стан</span>
+                    {nodes.map(({ edit, row, mergeRow, fields, fieldParents, parentIds }) => (
+                        <React.Fragment key={edit.edit_id}>
+                            <div className={cn("forge-history-commit", isDimmed(edit.edit_id) && "forge-history-dimmed")}
+                                style={{ left: labelX, top: nodeY(row) }} data-selected={selectedId === edit.edit_id}
+                                onPointerEnter={() => setPreviewId(edit.edit_id)} onPointerLeave={() => setPreviewId(null)}
+                                onFocus={() => setFocusedId(edit.edit_id)} onBlur={() => setFocusedId(null)}>
+                                <a className="forge-history-commit-title" href={`/edit/${edit.edit_id}`}>
+                                    <strong title={fields.map(getFieldLabel).join(', ')}>{compactFields(fields)}</strong>
+                                    <code>#{edit.edit_id}</code>
+                                    <ArrowUpRight size={14} aria-hidden="true" />
+                                </a>
+                                <div className="forge-history-commit-meta">
+                                    {edit.author?.username
+                                        ? <a className="forge-history-byline" href={`/u/${encodeURIComponent(edit.author.username)}`}>
+                                            {edit.author.avatar && <Image src={edit.author.avatar} alt="" loading="lazy" className="forge-history-avatar-image" />}
+                                            <span>{edit.author.username}</span>
+                                        </a>
+                                        : <span>Невідомий автор</span>}
+                                    <time dateTime={new Date(edit.created * 1000).toISOString()}>{timestamp.format(edit.created * 1000)}</time>
+                                </div>
+                                <div className="forge-history-commit-meta">
+                                    <span className={cn("forge-history-result", STATUS_TEXT_CLASSES[edit.status])}>
+                                        <StatusIcon status={edit.status} />{getStatusLabel(edit.status)}
+                                    </span>
+                                    {edit.updated > edit.created && <time title="Оновлено" dateTime={new Date(edit.updated * 1000).toISOString()}>
+                                        ↻ {timestamp.format(edit.updated * 1000)}
+                                    </time>}
+                                </div>
+                                {parentIds[0] !== BASE_ID && (
+                                    <div className="forge-history-sources" aria-label="Імовірні джерела змін">
+                                        {parentIds.map(id => {
+                                            const sourceFields = fields.filter(field => fieldParents[field] === id);
+                                            const label = `Імовірне джерело · ${sourceFields.map(getFieldLabel).join(', ')} · #${id}`;
+                                            return (
+                                                <a key={id} title={label} aria-label={label} href={`/edit/${id}`}>
+                                                    {sourceFields.map(field => (
+                                                        <span key={field} className="forge-history-swatch"
+                                                            style={{ background: getGroupColor(getFieldGroup(field)) }} />
+                                                    ))}
+                                                    ← #{id}
+                                                </a>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+                            </div>
+                            {mergeRow !== undefined && (
+                                <a className={cn("forge-history-commit", isDimmed(edit.edit_id) && "forge-history-dimmed")}
+                                    style={{ left: labelX, top: nodeY(mergeRow) }} href={`/edit/${edit.edit_id}`}>
+                                    <span className="forge-history-commit-title">Ймовірне злиття #{edit.edit_id}</span>
+                                    <span className="forge-history-commit-meta">Оновлено {timestamp.format(edit.updated * 1000)}</span>
+                                </a>
+                            )}
+                        </React.Fragment>
                     ))}
-                    <StateNodeView x={mainX} y={nodeY(baseRow)} href={contentHref} />
+                    <StateNodeView x={mainX} y={baseY} href={contentHref} />
                     <StateNodeView x={mainX} y={mainTop} href={contentHref} current />
                     {nodes.map((node) => (
                         <EditNodeView key={node.edit.edit_id} node={node} leftLane={leftLane}
@@ -631,25 +511,19 @@ const EditGraphView: React.FC<{
                     ))}
                 </div>
             </div>
-            {selected && (
-                <EditDetails key={selected.edit.edit_id} cardRef={detailCard} node={selected} onClose={() => {
-                    viewport.current?.querySelector<HTMLElement>(`[data-edit-graph-node="${selected.edit.edit_id}"]`)?.focus({ preventScroll: true });
-                    clearSelection();
-                }} />
-            )}
-            <div ref={legendOverlay} className="forge-history-legend-overlay">
+            <div className="forge-history-legend">
                 {filtering && matchingNodes.length === 0 && <p className="forge-history-filter-empty forge-history-hint" role="status">За цими фільтрами правок немає</p>}
                 <div className="forge-history-legend-bar" role="group" aria-label="Фільтри правок">
                     {graph.presentGroups.map((group) => (
                         <Button key={`group:${group}`} type="button" variant="ghost" size="sm" className="forge-history-legend-item" aria-pressed={groupFilter.includes(group)}
-                            onClick={() => { setGroupFilter((current) => current.includes(group) ? current.filter((value) => value !== group) : [...current, group]); setPreviewId(null); setFocusedId(null); }}>
+                            onClick={() => { setGroupFilter((current) => current.includes(group) ? current.filter((value) => value !== group) : [...current, group]); clearSelection(); }}>
                             <span className="forge-history-swatch" style={{ background: getGroupColor(group) }} />
                             <span className="forge-history-legend-label">{getGroupLabel(group)}</span>
                         </Button>
                     ))}
                     {statuses.map((status) => (
                         <Button key={`status:${status}`} type="button" variant="ghost" size="sm" className="forge-history-legend-item" aria-pressed={statusFilter.includes(status)}
-                            onClick={() => { setStatusFilter((current) => current.includes(status) ? current.filter((value) => value !== status) : [...current, status]); setPreviewId(null); setFocusedId(null); }}>
+                            onClick={() => { setStatusFilter((current) => current.includes(status) ? current.filter((value) => value !== status) : [...current, status]); clearSelection(); }}>
                             <StatusIcon status={status} className={cn('forge-history-legend-icon', STATUS_TEXT_CLASSES[status])} />
                             <span className="forge-history-legend-label">{getStatusLabel(status)}</span>
                         </Button>
@@ -657,78 +531,6 @@ const EditGraphView: React.FC<{
                 </div>
             </div>
         </div>
-    );
-};
-
-const EditDetails: React.FC<{
-    node: EditGraphNode;
-    cardRef: React.Ref<HTMLDivElement>;
-    onClose: () => void;
-}> = ({ node, cardRef, onClose }) => {
-    const { edit, fields, fieldParents } = node;
-    const parents = new Set(Object.values(fieldParents));
-    const authorName = edit.author?.username ?? 'Невідомий автор';
-    const avatar = edit.author?.avatar
-        ? <Image className="forge-history-details-avatar" src={edit.author.avatar} alt="" />
-        : <span className="forge-history-details-avatar" aria-hidden="true">{authorName.slice(0, 1)}</span>;
-    const date = new Date(edit.created * 1000);
-
-    return (
-        <Card ref={cardRef} role="region" aria-label={`Правка #${edit.edit_id}`} className="forge-history-details">
-            <CardHeader className="forge-history-details-heading">
-                <h3>Правка #{edit.edit_id}</h3>
-                <Badge variant="outline" className={cn('forge-history-details-status', STATUS_TEXT_CLASSES[edit.status])}>
-                    <StatusIcon status={edit.status} /> {getStatusLabel(edit.status)}
-                </Badge>
-                <Button type="button" variant="ghost" size="icon-sm" className="forge-history-details-close" aria-label="Закрити деталі правки" onClick={onClose}>
-                    <X className="forge-history-icon" aria-hidden="true" />
-                </Button>
-            </CardHeader>
-            <div className="forge-history-details-row">
-                {edit.author?.username ? (
-                    <a className="forge-history-details-profile" href={`/u/${encodeURIComponent(edit.author.username)}`} aria-label={authorName}>
-                        {avatar}
-                    </a>
-                ) : avatar}
-                <div className="forge-history-details-byline">
-                    <p className="forge-history-author" title={authorName}>{authorName}</p>
-                    <time className="forge-history-hint" dateTime={date.toISOString()}>
-                        {date.toLocaleDateString('uk-UA', { day: 'numeric', month: 'short', year: 'numeric' }).replace(/ р\.$/, '')}
-                        {' '}{date.toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' })}
-                    </time>
-                </div>
-            </div>
-            {fields.length > 0 && (
-                <div className="forge-history-fields">
-                    {fields.map((field) => (
-                        <Badge key={field} variant="outline" className="forge-history-field">
-                            <span className="forge-history-swatch" style={{ background: getGroupColor(getFieldGroup(field)) }} />
-                            {getFieldLabel(field)}
-                        </Badge>
-                    ))}
-                </div>
-            )}
-            {parents.size > 1 && (
-                <details className="forge-history-hint">
-                    <summary className="forge-history-summary">Імовірні джерела змін</summary>
-                    <ul className="forge-history-sources">
-                        {fields.map((field) => (
-                            <li key={field}>
-                                {getFieldLabel(field)} · {fieldParents[field] === BASE_ID ? 'стан 0' :
-                                    <a className="forge-history-source-link" href={`/edit/${fieldParents[field]}`}>#{fieldParents[field]}</a>}
-                            </li>
-                        ))}
-                    </ul>
-                </details>
-            )}
-            <CardFooter className="forge-history-details-footer">
-                <Button asChild size="sm" variant="secondary" className="forge-history-details-link">
-                    <a href={`/edit/${edit.edit_id}`}>
-                        Відкрити правку <ArrowUpRight className="forge-history-icon" aria-hidden="true" />
-                    </a>
-                </Button>
-            </CardFooter>
-        </Card>
     );
 };
 

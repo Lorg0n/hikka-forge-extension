@@ -271,17 +271,13 @@ const dotExtent = (count: number) => (count - 1) * GEO.commitStep / 2;
 export const groupDotOffsets = (count: number): number[] =>
 	Array.from({ length: count }, (_, index) => dotExtent(count) - index * GEO.commitStep);
 
-export const branchStrokes = (groups: FieldGroup[], pending: boolean) => {
-	const pitch = 10;
-	const gap = pending ? 4 : 1;
-	return groups.map((group, index) => ({
+/** Anchor each color to its dot, independent of the branch's review duration. */
+export const branchStops = (groups: FieldGroup[]) =>
+	groups.map((group, index) => ({
 		group,
 		color: getGroupColor(group),
-		dash: groups.length === 1 ? (pending ? "5 4" : undefined)
-			: `${pitch - gap} ${pitch * (groups.length - 1) + gap}`,
-		offset: -index * pitch,
+		offset: index / Math.max(1, groups.length - 1),
 	}));
-};
 
 export const branchPathsD = (edge: EditGraphEdge, leftLane: number): string => {
 	const x = nodeX(edge.fromLane, leftLane);

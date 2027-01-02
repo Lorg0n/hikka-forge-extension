@@ -65,10 +65,12 @@
     @apply inline-flex h-8 cursor-pointer items-center justify-center gap-2 rounded-md bg-secondary px-2.5 text-sm font-medium text-secondary-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring;
 }
 
-.forge-history-node[aria-pressed="true"] { @apply outline-2 outline-offset-2 outline-ring; }
+.forge-history-node[aria-pressed="true"] .forge-history-dot {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--foreground) 10%, transparent);
+}
 
 .forge-history-node { @apply absolute block rounded-full border-0 bg-transparent p-0 transition-transform duration-150 hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring; }
-.forge-history-node[data-edit-graph-node]:hover { scale: 1; }
+.forge-history-node[data-edit-graph-node]:hover { scale: 1; background: transparent; }
 .forge-history-dot {
     @apply absolute left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full;
 }
@@ -185,8 +187,15 @@
 .forge-history-edge-hit:focus-visible { stroke: color-mix(in srgb, var(--foreground) 25%, transparent); }
 
 .forge-history-dimmed {
-    opacity: 0.3;
-    filter: grayscale(75%);
+    opacity: 0.72;
+}
+.forge-history-canvas[data-filtered="true"] .forge-history-dimmed { opacity: 0.38; }
+
+@media (prefers-reduced-motion: no-preference) {
+    .forge-history-lines > g, .forge-history-lines > circle, .forge-history-node[data-edit-graph-node],
+    .forge-history-commit { transition: opacity 180ms ease, background-color 180ms ease; }
+    .forge-history-branch { transition: stroke-width 180ms ease; }
+    .forge-history-dot { transition: box-shadow 180ms ease; }
 }
 
 .forge-history-viewport {
@@ -217,9 +226,11 @@
     cursor: pointer;
     line-height: 19px;
 }
-.forge-history-commit:hover, .forge-history-commit[data-selected="true"], .forge-history-commit:focus-within {
-    background: var(--accent);
-    color: var(--accent-foreground);
+.forge-history-commit:hover, .forge-history-commit:focus-within {
+    background-color: color-mix(in srgb, var(--foreground) 4%, transparent);
+}
+.forge-history-commit[data-selected="true"] {
+    background-color: color-mix(in srgb, var(--foreground) 7%, transparent);
 }
 .forge-history-commit-title, .forge-history-commit-meta {
     display: flex;

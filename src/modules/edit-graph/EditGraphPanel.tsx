@@ -16,7 +16,7 @@ import {
     buildEditGraph,
     getEditLineage,
     branchPathsD,
-    branchStrokes,
+    branchStops,
     groupDotOffsets,
     graphWidth,
     nodeX,
@@ -208,6 +208,21 @@ const EditGraphView: React.FC<{
     const { nodes, edges, leftLane, rightLane, baseRow } = graph;
     const viewport = useRef<HTMLDivElement>(null);
     const [previewId, setPreviewId] = useState<number | null>(null);
+    const gradientPrefix = React.useId();
+    const previewTimer = useRef<number | undefined>(undefined);
+    const cancelPreview = () => {
+        window.clearTimeout(previewTimer.current);
+        setPreviewId(null);
+    };
+    const schedulePreview = (id: number | null) => {
+        window.clearTimeout(previewTimer.current);
+        if (selectedId !== null) return;
+        previewTimer.current = window.setTimeout(() => setPreviewId(id), id === null ? 150 : 100);
+    };
+    useEffect(() => {
+        if (!visible || selectedId !== null) cancelPreview();
+        return () => window.clearTimeout(previewTimer.current);
+    }, [visible, selectedId]);
     const [focusedId, setFocusedId] = useState<number | null>(null);
     const [groupFilter, setGroupFilter] = useState<FieldGroup[]>([]);
     const [statusFilter, setStatusFilter] = useState<EditStatus[]>([]);
@@ -228,7 +243,7 @@ const EditGraphView: React.FC<{
         (!groupFilter.length || node.groups.some((group) => groupFilter.includes(group))) && (!statusFilter.length || statusFilter.includes(node.edit.status)),
     );
     const matchingIds = new Set(matchingNodes.map((node) => node.edit.edit_id));
-    const activeId = previewId ?? selectedId ?? focusedId;
+    const activeId = selectedId ?? previewId ?? focusedId;
     const lineage = activeId === null ? null : getEditLineage(nodeById, activeId);
     const filtering = groupFilter.length > 0 || statusFilter.length > 0;
     const isDimmed = (id: number) => lineage ? !lineage.has(id) : filtering && !matchingIds.has(id);
@@ -299,7 +314,7 @@ const EditGraphView: React.FC<{
                 setSearchOpen(false);
                 return;
             }
-            setPreviewId(null);
+            cancelPreview();
             setFocusedId(null);
             onSelect(null);
         };
@@ -308,7 +323,7 @@ const EditGraphView: React.FC<{
     }, [visible, searchOpen, searchTerm, selectedId, previewId, focusedId, onSelect]);
 
     const clearSelection = () => {
-        setPreviewId(null);
+        cancelPreview();
         setFocusedId(null);
         onSelect(null);
     };
@@ -381,7 +396,7 @@ const EditGraphView: React.FC<{
                 )}
             </div>
             <div ref={viewport} className="forge-history-viewport"
-                tabIndex={0} role="region" aria-label="Граф правок" onPointerLeave={() => setPreviewId(null)}
+                tabIndex={0} role="region" aria-label="Граф правок" onPointerLeave={() => schedulePreview(null)}
                 onPointerDown={(event) => {
                     const mouse = event.pointerType === 'mouse';
                     if (!event.isPrimary || (event.button !== 0 && !(mouse && event.button === 1)) ||
@@ -410,7 +425,7 @@ const EditGraphView: React.FC<{
                     }
                 }}
                 onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag}>
-                <div className="forge-history-canvas" style={{ width, height, zoom }}>
+                <div className="forge-history-canvas" data-filtered={filtering && !lineage} style={{ width, height, zoom }}>
                     <svg className="forge-history-lines" width={width} height={height} aria-label="Зв’язки між правками">
                         <line x1={mainX} y1={baseY} x2={mainX} y2={mainTop}
                             stroke="var(--muted-foreground)" strokeOpacity={0.45} strokeWidth={4} />
@@ -419,17 +434,28 @@ const EditGraphView: React.FC<{
                             if (!child) return null;
                             const active = edge.fromId === activeId;
                             const path = branchPathsD(edge, leftLane);
+                            const gradientId = `${gradientPrefix}-edit-${edge.fromId}`;
+                            const multi = child.groups.length > 1;
+                            const center = nodeY(edge.fromRow);
                             return (
                                 <g key={edge.fromId} className={isDimmed(edge.fromId) ? "forge-history-dimmed" : undefined}>
-                                    {branchStrokes(child.groups, child.edit.status === 'pending').map(stroke => (
-                                        <path key={stroke.group} d={path} fill="none" stroke={stroke.color}
-                                            strokeDasharray={stroke.dash} strokeDashoffset={stroke.offset}
-                                            strokeWidth={active ? 4 : 3} strokeLinejoin="round" />
-                                    ))}
+                                    {multi && (
+                                        <linearGradient id={gradientId} gradientUnits="userSpaceOnUse"
+                                            x1={0} x2={0} y1={center + edge.dotExtent} y2={center - edge.dotExtent}>
+                                            {branchStops(child.groups).map(stop => (
+                                                <stop key={stop.group} offset={stop.offset} stopColor={stop.color} />
+                                            ))}
+                                        </linearGradient>
+                                    )}
+                                    <path d={path} fill="none" className="forge-history-branch"
+                                        stroke={multi ? `url(#${gradientId})` : getGroupColor(child.groups[0])}
+                                        strokeDasharray={child.edit.status === 'pending' ? '5 4' : undefined}
+                                        strokeWidth={active ? 3.5 : 3} strokeLinejoin="round" />
                                     <path className="forge-history-edge-hit" d={path}
                                         fill="none" stroke="transparent" strokeWidth={14} role="button" tabIndex={0}
                                         aria-pressed={edge.fromId === selectedId}
                                         aria-label={`Гілка правки #${edge.fromId} · ${child.edit.author?.username ?? ''}`}
+                                        onPointerEnter={() => schedulePreview(edge.fromId)} onPointerLeave={() => schedulePreview(null)}
                                         onClick={() => toggleSelection(edge.fromId)}
                                         onKeyDown={(event) => {
                                             if (event.key === 'Enter' || event.key === ' ') {
@@ -451,7 +477,7 @@ const EditGraphView: React.FC<{
                         <React.Fragment key={edit.edit_id}>
                             <div className={cn("forge-history-commit", isDimmed(edit.edit_id) && "forge-history-dimmed")}
                                 style={{ left: labelX, top: nodeY(row) }} data-selected={selectedId === edit.edit_id}
-                                onPointerEnter={() => setPreviewId(edit.edit_id)} onPointerLeave={() => setPreviewId(null)}
+                                onPointerEnter={() => schedulePreview(edit.edit_id)} onPointerLeave={() => schedulePreview(null)}
                                 onFocus={() => setFocusedId(edit.edit_id)} onBlur={() => setFocusedId(null)}>
                                 <a className="forge-history-commit-title" href={`/edit/${edit.edit_id}`}>
                                     <strong title={fields.map(getFieldLabel).join(', ')}>{compactFields(fields)}</strong>
@@ -495,6 +521,7 @@ const EditGraphView: React.FC<{
                             </div>
                             {mergeRow !== undefined && (
                                 <a className={cn("forge-history-commit", isDimmed(edit.edit_id) && "forge-history-dimmed")}
+                                    onPointerEnter={() => schedulePreview(edit.edit_id)} onPointerLeave={() => schedulePreview(null)}
                                     style={{ left: labelX, top: nodeY(mergeRow) }} href={`/edit/${edit.edit_id}`}>
                                     <span className="forge-history-commit-title">Ймовірне злиття #{edit.edit_id}</span>
                                     <span className="forge-history-commit-meta">Оновлено {timestamp.format(edit.updated * 1000)}</span>
@@ -507,7 +534,7 @@ const EditGraphView: React.FC<{
                     {nodes.map((node) => (
                         <EditNodeView key={node.edit.edit_id} node={node} leftLane={leftLane}
                             dimmed={isDimmed(node.edit.edit_id)} selected={node.edit.edit_id === selectedId} onSelect={() => toggleSelection(node.edit.edit_id)}
-                            onPreview={setPreviewId} onFocusNode={setFocusedId} />
+                            onPreview={schedulePreview} onFocusNode={setFocusedId} />
                     ))}
                 </div>
             </div>

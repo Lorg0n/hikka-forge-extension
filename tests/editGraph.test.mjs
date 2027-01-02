@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildEditGraph, getEditLineage, BASE_ID, branchPathsD, branchStrokes, groupDotOffsets, nodeY } from "../src/modules/edit-graph/editGraph.ts";
+import { buildEditGraph, getEditLineage, BASE_ID, branchPathsD, branchStops, groupDotOffsets, nodeY } from "../src/modules/edit-graph/editGraph.ts";
 
 const edit = (edit_id, before, after, status = "accepted") =>
 	({ edit_id, created: edit_id, before, after, status });
@@ -93,22 +93,16 @@ test("compact accepted branches return to main and reuse their lane", () => {
 	assert.equal(newest.toRow, oldest.mergeRow);
 });
 
-test("each field group gets one dot and an alternating dash in the same cycle", () => {
+test("gradient colors follow the dots from the first field to the last", () => {
 	for (const groups of [["title", "synopsis"], ["title", "synopsis", "synonyms"]]) {
-		const strokes = branchStrokes(groups, false);
-		assert.deepEqual(strokes.map(s => s.group), groups);
-		assert.equal(new Set(strokes.map(s => s.color)).size, groups.length);
+		const stops = branchStops(groups);
+		assert.deepEqual(stops.map(s => s.group), groups);
+		assert.equal(new Set(stops.map(s => s.color)).size, groups.length);
 		const offsets = groupDotOffsets(groups.length);
-		assert.equal(offsets.length, groups.length);
-		for (const [i, stroke] of strokes.entries()) {
-			const [length, space] = stroke.dash.split(" ").map(Number);
-			assert.equal(length + space, groups.length * 10);
-			assert.equal(stroke.offset, -i * 10);
-			assert.equal(offsets[i], -offsets.at(-1 - i) || 0);
+		for (const [i, stop] of stops.entries()) {
+			assert.equal(offsets[0] + stop.offset * (offsets.at(-1) - offsets[0]), offsets[i]);
 		}
 	}
-	assert.equal(branchStrokes(["title"], false)[0].dash, undefined);
-	assert.equal(branchStrokes(["title"], true)[0].dash, "5 4");
 });
 
 test("unmerged multi-field branch stops at the last dot", () => {

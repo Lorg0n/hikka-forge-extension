@@ -287,20 +287,11 @@
 .forge-history-commit { display: block; text-decoration: none; }
 
 a.forge-history-commit-title::after { content: ""; position: absolute; inset: 0; }
-.forge-history-commit-meta a, .forge-history-sources {
+.forge-history-commit-meta a {
     position: relative;
     overflow: hidden;
     text-overflow: ellipsis;
 }
-.forge-history-commit-meta a:hover, .forge-history-sources a:hover { text-decoration: underline; }
+.forge-history-commit-meta a:hover { text-decoration: underline; }
 .forge-history-result { @apply inline-flex items-center gap-1; }
 .forge-history-result .forge-history-icon { @apply size-3; }
-.forge-history-sources {
-    @apply mt-1 flex gap-1 overflow-x-auto;
-    scrollbar-width: none;
-    width: fit-content;
-    max-width: 100%;
-}
-.forge-history-sources a {
-    @apply inline-flex shrink-0 items-center gap-1 rounded bg-muted px-1.5 text-[11px] leading-5 whitespace-nowrap;
-}

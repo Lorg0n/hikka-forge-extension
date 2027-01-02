@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowUpRight, CircleCheck, Database, Search, X } from 'lucide-react';
+import { ArrowUpRight, CircleCheck, Database, GitMerge, Search, X } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -8,7 +8,6 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { fetchContentEdits, type EditStatus } from '@/services/editService';
 import {
-    BASE_ID,
     GEO,
     getFieldGroup,
     getGroupColor,
@@ -258,6 +257,7 @@ const EditGraphView: React.FC<{
     const matchingNodes = nodes.filter(node => matches.get(node.edit.edit_id)?.length);
     const activeId = selectedId ?? previewId ?? focusedId;
     const lineage = filtering || activeId === null ? null : getEditLineage(nodeById, activeId);
+    const interveningIds = new Set(activeId === null ? [] : nodeById.get(activeId)?.intervening.values());
     const isDimmed = (id: number) => filtering ? !matches.get(id)?.length : !!lineage && !lineage.has(id);
     const drag = useRef<{ id: number; x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
     const statuses = [...new Set(nodes.map(({ edit }) => edit.status))];
@@ -454,6 +454,10 @@ const EditGraphView: React.FC<{
                             const center = nodeY(edge.fromRow);
                             return (
                                 <g key={edge.fromId} data-active={active} className={isDimmed(edge.fromId) ? "forge-history-dimmed" : undefined}>
+                                    {interveningIds.has(edge.fromId) && (
+                                        <path d={path} fill="none" stroke="#fbbf24" strokeOpacity={0.32}
+                                            strokeWidth={9} strokeLinejoin="round" />
+                                    )}
                                     {multi && (
                                         <linearGradient id={gradientId} gradientUnits="userSpaceOnUse"
                                             x1={0} x2={0} y1={center + edge.dotExtent} y2={center - edge.dotExtent}>
@@ -490,9 +494,9 @@ const EditGraphView: React.FC<{
                                 className={highlighted ? undefined : "forge-history-dimmed"} />
                         ))}
                     </svg>
-                    <span className="forge-history-ref" style={{ left: labelX, top: mainTop }}>main</span>
+                    <span className="forge-history-ref" style={{ left: labelX, top: mainTop }}>Поточний стан</span>
                     <span className="forge-history-ref" style={{ left: labelX, top: baseY }}>Початковий стан</span>
-                    {nodes.map(({ edit, row, mergeRow, fields, fieldParents, parentIds, intervening }) => (
+                    {nodes.map(({ edit, row, mergeRow, fields, intervening }) => (
                         <React.Fragment key={edit.edit_id}>
                             <div className={cn("forge-history-commit", isDimmed(edit.edit_id) && "forge-history-dimmed")}
                                 style={{ left: labelX, top: nodeY(row) }} data-selected={selectedId === edit.edit_id} data-active={activeId === edit.edit_id}
@@ -520,36 +524,19 @@ const EditGraphView: React.FC<{
                                         ↻ {timestamp.format(edit.updated * 1000)}
                                     </time>}
                                 </div>
-                                {parentIds[0] !== BASE_ID && (
-                                    <div className="forge-history-sources" aria-label="Останні прийняті правки на момент створення">
-                                        {parentIds.map(id => {
-                                            const sourceFields = fields.filter(field => fieldParents[field] === id);
-                                            const label = `Остання прийнята правка на момент створення · ${sourceFields.map(getFieldLabel).join(', ')} · #${id}`;
-                                            return (
-                                                <a key={id} title={label} aria-label={label} href={`/edit/${id}`}>
-                                                    {sourceFields.map(field => (
-                                                        <span key={field} className="forge-history-swatch"
-                                                            style={{ background: matches.get(edit.edit_id)?.includes(getFieldGroup(field)) ? getGroupColor(getFieldGroup(field)) : "var(--muted-foreground)" }} />
-                                                    ))}
-                                                    На час створення #{id}
-                                                </a>
-                                            );
-                                        })}
-                                    </div>
-                                )}
                             </div>
                             {mergeRow !== undefined && (
                                 <a className={cn("forge-history-commit", isDimmed(edit.edit_id) && "forge-history-dimmed")}
                                     onPointerEnter={() => schedulePreview(edit.edit_id)} onPointerLeave={() => schedulePreview(null)}
                                     data-active={activeId === edit.edit_id} style={{ left: labelX, top: nodeY(mergeRow) }} href={`/edit/${edit.edit_id}`}>
-                                    <span className="forge-history-commit-title">Ймовірне злиття #{edit.edit_id}</span>
-                                    {intervening.size > 0 && (
-                                        <span className="forge-history-commit-meta" style={{ color: "#fbbf24" }}>
-                                            Під час розгляду змінено · {Array.from(intervening,
-                                                ([field, id]) => `${getFieldLabel(field)} (#${id})`).join(", ")}
-                                        </span>
-                                    )}
-                                    <span className="forge-history-commit-meta">Оновлено {timestamp.format(edit.updated * 1000)}</span>
+                                    <span className="forge-history-commit-meta"
+                                        title={intervening.size ? Array.from(intervening,
+                                            ([field, id]) => `${getFieldLabel(field)} · під час розгляду прийнято #${id}`).join(", ") : undefined}>
+                                        <GitMerge size={16} aria-hidden="true" color={intervening.size ? "#fbbf24" : undefined} />
+                                        <span className="sr-only">Прийнято правку</span>
+                                        #{edit.edit_id}
+                                        <time dateTime={new Date(edit.updated * 1000).toISOString()}>{timestamp.format(edit.updated * 1000)}</time>
+                                    </span>
                                 </a>
                             )}
                         </React.Fragment>

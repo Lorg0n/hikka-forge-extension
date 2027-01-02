@@ -254,6 +254,8 @@ export const branchPathsD = (edge: EditGraphEdge, leftLane: number): string => {
 	return `${fork} V ${end + 28} Q ${x} ${end + 25} ${x - 3} ${end + 23} L ${main} ${end}`;
 };
 
+export const hasEndMarker = (status: EditListItem["status"]) => status === "closed" || status === "denied";
+
 export const buildEditGraph = (edits: EditListItem[]): EditGraph => {
 	const prepared = [...new Map(edits.map(edit => [edit.edit_id, edit])).values()]
 		.sort((a, b) => b.created - a.created || b.edit_id - a.edit_id)
@@ -318,7 +320,7 @@ export const buildEditGraph = (edits: EditListItem[]): EditGraph => {
 	for (const [index, event] of events.entries()) {
 		if (!event.merge) {
 			const extra = dotExtent(event.node.groups.length) / GEO.rowHeight;
-			if (event.node.edit.status === "closed") baseRow += GEO.commitStep / GEO.rowHeight;
+			if (hasEndMarker(event.node.edit.status)) baseRow += GEO.commitStep / GEO.rowHeight;
 			event.node.row = baseRow + extra;
 			baseRow += 1 + 2 * extra;
 		} else if (events[index + 1]?.node !== event.node) {
@@ -341,7 +343,7 @@ export const buildEditGraph = (edits: EditListItem[]): EditGraph => {
 		const mergeRow = node.isTrunk ? node.mergeRow ?? node.row - reach : undefined;
 		edges.push({
 			dotExtent: extent,
-			closureRow: node.edit.status === "closed" ? node.row - reach : undefined,
+			closureRow: hasEndMarker(node.edit.status) ? node.row - reach : undefined,
 			fromId: node.edit.edit_id, fromRow: node.row, fromLane: node.lane,
 			toRow, toLane: 0, mergeRow,
 		});

@@ -10,6 +10,7 @@ import { fetchContentEdits, type EditStatus } from '@/services/editService';
 import {
     GEO,
     getFieldGroup,
+    hasEndMarker,
     getGroupColor,
     getGroupLabel,
     buildEditGraph,
@@ -69,6 +70,15 @@ const getFieldLabel = (field: string): string => {
     const group = getFieldGroup(field);
     return group === 'other' ? field : getGroupLabel(group);
 };
+
+const branchColor = (color: string, status: EditStatus) => {
+    if (!hasEndMarker(status)) return color;
+    const tint = status === "denied" ? "var(--forge-history-denied-color)" : "var(--muted-foreground)";
+    return `color-mix(in srgb, ${color} 80%, ${tint})`;
+};
+
+const endColor = (groups: FieldGroup[] | undefined, status: EditStatus) =>
+    groups?.length ? branchColor(getGroupColor(groups[groups.length - 1]), status) : "var(--muted-foreground)";
 
 const StatusIcon: React.FC<{ status: EditStatus; className?: string }> = ({ status, className }) => {
     const common = { className: cn('forge-history-icon', className), 'aria-hidden': true };
@@ -154,15 +164,18 @@ const EditNodeView: React.FC<{
                 className={cn("forge-history-node", dimmed && "forge-history-dimmed")}
                 style={{ left: x - 12, top: y - height / 2, width: 24, height }}
             >
-                {(edit.status === "closed" || edit.status === "denied") && (
-                    <span className={cn("forge-history-end", STATUS_TEXT_CLASSES[edit.status])}
-                        style={{ top: height / 2 - offsets[0] - (edit.status === "closed" ? GEO.commitStep + 7 : 25) }}>
+                {hasEndMarker(edit.status) && (
+                    <span className="forge-history-end"
+                        style={{
+                            top: height / 2 - offsets[0] - GEO.commitStep,
+                            color: endColor(matched, edit.status),
+                        }}>
                         <StatusIcon status={edit.status} />
                     </span>
                 )}
                 {groups.map((group, index) => (
                     <span key={group} className="forge-history-dot" data-match={matched.includes(group)} title={getGroupLabel(group)}
-                        style={{ background: matched.includes(group) ? getGroupColor(group) : undefined, width: GEO.dotSize, height: GEO.dotSize, top: height / 2 + offsets[index] }} />
+                        style={{ background: matched.includes(group) ? branchColor(getGroupColor(group), edit.status) : undefined, width: GEO.dotSize, height: GEO.dotSize, top: height / 2 + offsets[index] }} />
                 ))}
             </Button>
         </>
@@ -462,12 +475,12 @@ const EditGraphView: React.FC<{
                                         <linearGradient id={gradientId} gradientUnits="userSpaceOnUse"
                                             x1={0} x2={0} y1={center + edge.dotExtent} y2={center - edge.dotExtent}>
                                             {branchStops(child.groups).map(stop => (
-                                                <stop key={stop.group} offset={stop.offset} stopColor={colors.includes(stop.group) ? stop.color : "var(--muted-foreground)"} />
+                                                <stop key={stop.group} offset={stop.offset} stopColor={colors.includes(stop.group) ? branchColor(stop.color, child.edit.status) : "var(--muted-foreground)"} />
                                             ))}
                                         </linearGradient>
                                     )}
                                     <path d={path} fill="none" className="forge-history-branch"
-                                        stroke={multi ? `url(#${gradientId})` : colors.length ? getGroupColor(colors[0]) : "var(--muted-foreground)"}
+                                        stroke={multi ? `url(#${gradientId})` : colors.length ? branchColor(getGroupColor(colors[0]), child.edit.status) : "var(--muted-foreground)"}
                                         strokeDasharray={child.edit.status === 'pending' ? '5 4' : undefined}
                                         strokeWidth={active ? 3.5 : 3} strokeLinejoin="round" />
                                     <path className="forge-history-edge-hit" d={path}
@@ -517,7 +530,8 @@ const EditGraphView: React.FC<{
                                     <time dateTime={new Date(edit.created * 1000).toISOString()}>{timestamp.format(edit.created * 1000)}</time>
                                 </div>
                                 <div className="forge-history-commit-meta">
-                                    <span className={cn("forge-history-result", STATUS_TEXT_CLASSES[edit.status])}>
+                                    <span className={cn("forge-history-result", STATUS_TEXT_CLASSES[edit.status])}
+                                        style={hasEndMarker(edit.status) ? { color: endColor(matches.get(edit.edit_id), edit.status) } : undefined}>
                                         <StatusIcon status={edit.status} />{getStatusLabel(edit.status)}
                                     </span>
                                     {edit.updated > edit.created && <time title="Оновлено" dateTime={new Date(edit.updated * 1000).toISOString()}>
@@ -654,7 +668,7 @@ export const EditGraphPanel: React.FC<EditGraphPanelProps> = ({ target, visible,
             )}
             {visibleState.status === 'error' && (
                 <div className="forge-history-error">
-                    <p className="forge-history-denied">{visibleState.error}</p>
+                    <p>{visibleState.error}</p>
                     <Button type="button" variant="secondary" size="sm" className="forge-history-action" onClick={() => setReloadKey((key) => key + 1)}>Спробувати ще раз</Button>
                 </div>
             )}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildEditGraph, getEditLineage, BASE_ID, branchPathsD, branchStops, groupDotOffsets, nodeY } from "../src/modules/edit-graph/editGraph.ts";
+import { buildEditGraph, matchingGroups, getEditLineage, BASE_ID, branchPathsD, branchStops, groupDotOffsets, nodeY } from "../src/modules/edit-graph/editGraph.ts";
 
 const edit = (edit_id, before, after, status = "accepted") =>
 	({ edit_id, created: edit_id, before, after, status });
@@ -134,4 +134,14 @@ test("standalone merge and neighbouring fork are one full step apart", () => {
 		edit(4, {}, { title: "C", synonyms: [] }),
 	]);
 	assert.equal(nodeY(edges[2].mergeRow) - nodeY(edges[0].toRow), 50);
+});
+
+test("filter by matching fields within an edit and intersect with selected statuses", () => {
+	const { nodes: [node] } = buildEditGraph([edit(1, {}, { title_ua: "A", synopsis_en: "B", synonyms: [] })]);
+	assert.deepEqual(matchingGroups(node, [], []), node.groups);
+	assert.deepEqual(matchingGroups(node, ["title:ua"], []), ["title:ua"]);
+	assert.deepEqual(matchingGroups(node, ["title:ua", "synonyms"], ["accepted", "pending"]), ["title:ua", "synonyms"]);
+	assert.deepEqual(matchingGroups(node, ["title:ua"], ["denied"]), []);
+	assert.deepEqual(matchingGroups(node, ["title:en"], []), []);
+	assert.deepEqual(matchingGroups(node, [], ["accepted"]), node.groups);
 });

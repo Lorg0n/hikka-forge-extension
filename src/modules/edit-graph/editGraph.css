@@ -163,7 +163,10 @@
     max-height: 32%;
     overscroll-behavior: contain;
 }
-.forge-history-filter-empty { @apply px-2 py-1; }
+.forge-history-filter-summary {
+    @apply mb-1 flex items-center justify-between gap-2 px-2 text-xs text-muted-foreground;
+}
+.forge-history-filter-summary button { @apply cursor-pointer py-1 text-foreground hover:underline; }
 .forge-history-legend-bar {
     @apply flex min-w-0 flex-wrap items-center gap-1 text-muted-foreground;
 }
@@ -189,7 +192,25 @@
 .forge-history-dimmed {
     opacity: 0.72;
 }
-.forge-history-canvas[data-filtered="true"] .forge-history-dimmed { opacity: 0.38; }
+.forge-history-canvas[data-filtered="true"] {
+    .forge-history-dimmed { opacity: 0.32; }
+    .forge-history-commit.forge-history-dimmed {
+        opacity: 0.55;
+        filter: grayscale(1);
+    }
+    .forge-history-dimmed[data-active="true"] { opacity: 0.55; }
+    .forge-history-commit.forge-history-dimmed:is(:hover, :focus-within, [data-active="true"]) { opacity: 0.88; }
+    .forge-history-commit[data-active="true"] {
+        background-color: color-mix(in srgb, var(--foreground) 6%, transparent);
+    }
+    .forge-history-dot[data-match="false"] {
+        background: var(--background);
+        border: 2px solid var(--muted-foreground);
+    }
+    .forge-history-node[data-active="true"] .forge-history-dot[data-match="true"] {
+        box-shadow: 0 0 0 4px color-mix(in srgb, var(--foreground) 14%, transparent);
+    }
+}
 
 @media (prefers-reduced-motion: no-preference) {
     .forge-history-lines > g, .forge-history-lines > circle, .forge-history-node[data-edit-graph-node],

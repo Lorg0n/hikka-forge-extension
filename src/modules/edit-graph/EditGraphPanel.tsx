@@ -15,6 +15,7 @@ import {
     getGroupLabel,
     buildEditGraph,
     getEditLineage,
+    matchingGroups,
     branchPathsD,
     branchStops,
     groupDotOffsets,
@@ -113,10 +114,12 @@ const EditNodeView: React.FC<{
     leftLane: number;
     selected: boolean;
     dimmed: boolean;
+    matched: FieldGroup[];
+    active: boolean;
     onSelect: () => void;
     onPreview: (id: number | null) => void;
     onFocusNode: (id: number | null) => void;
-}> = ({ node, leftLane, selected, dimmed, onSelect, onPreview, onFocusNode }) => {
+}> = ({ node, leftLane, selected, dimmed, matched, active, onSelect, onPreview, onFocusNode }) => {
     const { edit, groups, lane } = node;
     const x = nodeX(lane, leftLane);
     const y = nodeY(node.row);
@@ -140,6 +143,7 @@ const EditNodeView: React.FC<{
                 variant="ghost"
                 size="icon-sm"
                 data-edit-graph-node={edit.edit_id}
+                data-active={active}
                 aria-label={tooltip}
                 aria-pressed={selected}
                 onClick={onSelect}
@@ -152,8 +156,8 @@ const EditNodeView: React.FC<{
                 style={{ left: x - 12, top: y - height / 2, width: 24, height }}
             >
                 {groups.map((group, index) => (
-                    <span key={group} className="forge-history-dot" title={getGroupLabel(group)}
-                        style={{ background: getGroupColor(group), width: GEO.dotSize, height: GEO.dotSize, top: height / 2 + offsets[index] }} />
+                    <span key={group} className="forge-history-dot" data-match={matched.includes(group)} title={getGroupLabel(group)}
+                        style={{ background: matched.includes(group) ? getGroupColor(group) : undefined, width: GEO.dotSize, height: GEO.dotSize, top: height / 2 + offsets[index] }} />
                 ))}
             </Button>
         </>
@@ -176,9 +180,11 @@ const StateNodeView: React.FC<{ x: number; y: number; href: string; current?: bo
     );
 };
 
-const compactFields = (fields: string[]) => {
+const compactFields = (fields: string[], matched?: FieldGroup[]) => {
+    const shown = matched?.length ? fields.filter(field => matched.includes(getFieldGroup(field))) : fields;
+    const hidden = fields.length - shown.length;
     const labels = new Map<string, string[]>();
-    for (const field of fields) {
+    for (const field of shown) {
         const [kind, language] = getFieldGroup(field).split(':');
         if (!language || language === 'original') {
             labels.set(getFieldLabel(field), []);
@@ -189,9 +195,10 @@ const compactFields = (fields: string[]) => {
         languages.push(language.toUpperCase());
         labels.set(label, languages);
     }
-    return [...labels].map(([label, languages]) =>
+    const title = [...labels].map(([label, languages]) =>
         languages.length ? `${label} ${languages.join('/')}` : label,
     ).join(', ') || 'Правка';
+    return hidden ? `${title} +${hidden}` : title;
 };
 
 const timestamp = new Intl.DateTimeFormat('uk-UA', {
@@ -239,14 +246,12 @@ const EditGraphView: React.FC<{
     const baseY = nodeY(baseRow) - 40;
     const height = baseY + mainTop;
     const nodeById = new Map(nodes.map((node) => [node.edit.edit_id, node]));
-    const matchingNodes = nodes.filter((node) =>
-        (!groupFilter.length || node.groups.some((group) => groupFilter.includes(group))) && (!statusFilter.length || statusFilter.includes(node.edit.status)),
-    );
-    const matchingIds = new Set(matchingNodes.map((node) => node.edit.edit_id));
-    const activeId = selectedId ?? previewId ?? focusedId;
-    const lineage = activeId === null ? null : getEditLineage(nodeById, activeId);
     const filtering = groupFilter.length > 0 || statusFilter.length > 0;
-    const isDimmed = (id: number) => lineage ? !lineage.has(id) : filtering && !matchingIds.has(id);
+    const matches = new Map(nodes.map(node => [node.edit.edit_id, matchingGroups(node, groupFilter, statusFilter)]));
+    const matchingNodes = nodes.filter(node => matches.get(node.edit.edit_id)?.length);
+    const activeId = selectedId ?? previewId ?? focusedId;
+    const lineage = filtering || activeId === null ? null : getEditLineage(nodeById, activeId);
+    const isDimmed = (id: number) => filtering ? !matches.get(id)?.length : !!lineage && !lineage.has(id);
     const drag = useRef<{ id: number; x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
     const statuses = [...new Set(nodes.map(({ edit }) => edit.status))];
     const searchTerm = query.trim().toLocaleLowerCase('uk-UA');
@@ -425,7 +430,7 @@ const EditGraphView: React.FC<{
                     }
                 }}
                 onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag}>
-                <div className="forge-history-canvas" data-filtered={filtering && !lineage} style={{ width, height, zoom }}>
+                <div className="forge-history-canvas" data-filtered={filtering} style={{ width, height, zoom }}>
                     <svg className="forge-history-lines" width={width} height={height} aria-label="Зв’язки між правками">
                         <line x1={mainX} y1={baseY} x2={mainX} y2={mainTop}
                             stroke="var(--muted-foreground)" strokeOpacity={0.45} strokeWidth={4} />
@@ -435,20 +440,21 @@ const EditGraphView: React.FC<{
                             const active = edge.fromId === activeId;
                             const path = branchPathsD(edge, leftLane);
                             const gradientId = `${gradientPrefix}-edit-${edge.fromId}`;
-                            const multi = child.groups.length > 1;
+                            const colors = matches.get(edge.fromId) ?? [];
+                            const multi = colors.length > 1;
                             const center = nodeY(edge.fromRow);
                             return (
-                                <g key={edge.fromId} className={isDimmed(edge.fromId) ? "forge-history-dimmed" : undefined}>
+                                <g key={edge.fromId} data-active={active} className={isDimmed(edge.fromId) ? "forge-history-dimmed" : undefined}>
                                     {multi && (
                                         <linearGradient id={gradientId} gradientUnits="userSpaceOnUse"
                                             x1={0} x2={0} y1={center + edge.dotExtent} y2={center - edge.dotExtent}>
                                             {branchStops(child.groups).map(stop => (
-                                                <stop key={stop.group} offset={stop.offset} stopColor={stop.color} />
+                                                <stop key={stop.group} offset={stop.offset} stopColor={colors.includes(stop.group) ? stop.color : "var(--muted-foreground)"} />
                                             ))}
                                         </linearGradient>
                                     )}
                                     <path d={path} fill="none" className="forge-history-branch"
-                                        stroke={multi ? `url(#${gradientId})` : getGroupColor(child.groups[0])}
+                                        stroke={multi ? `url(#${gradientId})` : colors.length ? getGroupColor(colors[0]) : "var(--muted-foreground)"}
                                         strokeDasharray={child.edit.status === 'pending' ? '5 4' : undefined}
                                         strokeWidth={active ? 3.5 : 3} strokeLinejoin="round" />
                                     <path className="forge-history-edge-hit" d={path}
@@ -476,11 +482,11 @@ const EditGraphView: React.FC<{
                     {nodes.map(({ edit, row, mergeRow, fields, fieldParents, parentIds }) => (
                         <React.Fragment key={edit.edit_id}>
                             <div className={cn("forge-history-commit", isDimmed(edit.edit_id) && "forge-history-dimmed")}
-                                style={{ left: labelX, top: nodeY(row) }} data-selected={selectedId === edit.edit_id}
+                                style={{ left: labelX, top: nodeY(row) }} data-selected={selectedId === edit.edit_id} data-active={activeId === edit.edit_id}
                                 onPointerEnter={() => schedulePreview(edit.edit_id)} onPointerLeave={() => schedulePreview(null)}
                                 onFocus={() => setFocusedId(edit.edit_id)} onBlur={() => setFocusedId(null)}>
                                 <a className="forge-history-commit-title" href={`/edit/${edit.edit_id}`}>
-                                    <strong title={fields.map(getFieldLabel).join(', ')}>{compactFields(fields)}</strong>
+                                    <strong title={fields.map(getFieldLabel).join(', ')}>{compactFields(fields, matches.get(edit.edit_id))}</strong>
                                     <code>#{edit.edit_id}</code>
                                     <ArrowUpRight size={14} aria-hidden="true" />
                                 </a>
@@ -510,7 +516,7 @@ const EditGraphView: React.FC<{
                                                 <a key={id} title={label} aria-label={label} href={`/edit/${id}`}>
                                                     {sourceFields.map(field => (
                                                         <span key={field} className="forge-history-swatch"
-                                                            style={{ background: getGroupColor(getFieldGroup(field)) }} />
+                                                            style={{ background: matches.get(edit.edit_id)?.includes(getFieldGroup(field)) ? getGroupColor(getFieldGroup(field)) : "var(--muted-foreground)" }} />
                                                     ))}
                                                     ← #{id}
                                                 </a>
@@ -522,7 +528,7 @@ const EditGraphView: React.FC<{
                             {mergeRow !== undefined && (
                                 <a className={cn("forge-history-commit", isDimmed(edit.edit_id) && "forge-history-dimmed")}
                                     onPointerEnter={() => schedulePreview(edit.edit_id)} onPointerLeave={() => schedulePreview(null)}
-                                    style={{ left: labelX, top: nodeY(mergeRow) }} href={`/edit/${edit.edit_id}`}>
+                                    data-active={activeId === edit.edit_id} style={{ left: labelX, top: nodeY(mergeRow) }} href={`/edit/${edit.edit_id}`}>
                                     <span className="forge-history-commit-title">Ймовірне злиття #{edit.edit_id}</span>
                                     <span className="forge-history-commit-meta">Оновлено {timestamp.format(edit.updated * 1000)}</span>
                                 </a>
@@ -533,13 +539,23 @@ const EditGraphView: React.FC<{
                     <StateNodeView x={mainX} y={mainTop} href={contentHref} current />
                     {nodes.map((node) => (
                         <EditNodeView key={node.edit.edit_id} node={node} leftLane={leftLane}
+                            matched={matches.get(node.edit.edit_id) ?? []} active={activeId === node.edit.edit_id}
                             dimmed={isDimmed(node.edit.edit_id)} selected={node.edit.edit_id === selectedId} onSelect={() => toggleSelection(node.edit.edit_id)}
                             onPreview={schedulePreview} onFocusNode={setFocusedId} />
                     ))}
                 </div>
             </div>
             <div className="forge-history-legend">
-                {filtering && matchingNodes.length === 0 && <p className="forge-history-filter-empty forge-history-hint" role="status">За цими фільтрами правок немає</p>}
+                {filtering && (
+                    <div className="forge-history-filter-summary">
+                        <span role="status">Знайдено правок: {matchingNodes.length} з {nodes.length}</span>
+                        <button type="button" onClick={() => {
+                            setGroupFilter([]);
+                            setStatusFilter([]);
+                            clearSelection();
+                        }}>Скинути фільтри</button>
+                    </div>
+                )}
                 <div className="forge-history-legend-bar" role="group" aria-label="Фільтри правок">
                     {graph.presentGroups.map((group) => (
                         <Button key={`group:${group}`} type="button" variant="ghost" size="sm" className="forge-history-legend-item" aria-pressed={groupFilter.includes(group)}

@@ -246,6 +246,12 @@ const inferParents = (prepared: PreparedEdit[]) => {
 	}).reverse();
 };
 
+/** Group and status filters intersect. Hover never changes which fields match. */
+export const matchingGroups = (node: EditGraphNode, groups: FieldGroup[], statuses: string[]) => {
+	if (statuses.length && !statuses.includes(node.edit.status)) return [];
+	return groups.length ? node.groups.filter(group => groups.includes(group)) : node.groups;
+};
+
 /** Follow each selected field independently through multi-field edits. */
 export const getEditLineage = (nodes: ReadonlyMap<number, EditGraphNode>, id: number) => {
 	const lineage = new Set([id]);

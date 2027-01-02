@@ -153,7 +153,7 @@ const EditNodeView: React.FC<{
             >
                 {groups.map((group, index) => (
                     <span key={group} className="forge-history-dot" title={getGroupLabel(group)}
-                        style={{ background: getGroupColor(group), width: 10, height: 10, top: height / 2 + offsets[index] }} />
+                        style={{ background: getGroupColor(group), width: GEO.dotSize, height: GEO.dotSize, top: height / 2 + offsets[index] }} />
                 ))}
             </Button>
         </>
@@ -413,7 +413,7 @@ const EditGraphView: React.FC<{
                 <div className="forge-history-canvas" style={{ width, height, zoom }}>
                     <svg className="forge-history-lines" width={width} height={height} aria-label="Зв’язки між правками">
                         <line x1={mainX} y1={baseY} x2={mainX} y2={mainTop}
-                            stroke="var(--muted-foreground)" strokeOpacity={0.45} strokeWidth={3} />
+                            stroke="var(--muted-foreground)" strokeOpacity={0.45} strokeWidth={4} />
                         {orderedEdges.map((edge) => {
                             const child = nodeById.get(edge.fromId);
                             if (!child) return null;
@@ -424,7 +424,7 @@ const EditGraphView: React.FC<{
                                     {branchStrokes(child.groups, child.edit.status === 'pending').map(stroke => (
                                         <path key={stroke.group} d={path} fill="none" stroke={stroke.color}
                                             strokeDasharray={stroke.dash} strokeDashoffset={stroke.offset}
-                                            strokeWidth={active ? 3 : 2} strokeLinejoin="round" />
+                                            strokeWidth={active ? 4 : 3} strokeLinejoin="round" />
                                     ))}
                                     <path className="forge-history-edge-hit" d={path}
                                         fill="none" stroke="transparent" strokeWidth={14} role="button" tabIndex={0}
@@ -441,7 +441,7 @@ const EditGraphView: React.FC<{
                             );
                         })}
                         {Array.from(junctions, ([row, highlighted]) => (
-                            <circle key={row} cx={mainX} cy={nodeY(row)} r={3} fill="var(--muted-foreground)"
+                            <circle key={row} cx={mainX} cy={nodeY(row)} r={GEO.dotSize / 2} fill="var(--muted-foreground)"
                                 className={highlighted ? undefined : "forge-history-dimmed"} />
                         ))}
                     </svg>

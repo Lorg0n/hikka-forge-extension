@@ -152,6 +152,7 @@ const COMMIT_STEP = 50;
 export const GEO = {
 	nodeSize: 34,
 	nodeRadius: 17,
+	dotSize: 10,
 	laneWidth: 24,
 	rowHeight: 2 * COMMIT_STEP,
 	commitStep: COMMIT_STEP,

@@ -113,10 +113,10 @@ export interface EditGraphNode {
 	/** Field groups this edit touches, in canonical order. */
 	groups: FieldGroup[];
 	/**
-	 * Inferred ancestors, newest first; BASE_ID means the initial state.
-	 */
+	 * Latest known publications by field at creation, newest first. */
 	parentIds: number[];
 	fieldParents: Record<string, number>;
+	intervening: Map<string, number>;
 	/** Accepted edits merge back into the main line. */
 	isTrunk: boolean;
 	lane: number;
@@ -129,6 +129,7 @@ export interface EditGraphEdge {
 	fromId: number;
 	fromLane: number;
 	dotExtent: number;
+	closureRow?: number;
 	fromRow: number;
 	toLane: number;
 	toRow: number;
@@ -156,7 +157,7 @@ export const GEO = {
 	laneWidth: 24,
 	rowHeight: 2 * COMMIT_STEP,
 	commitStep: COMMIT_STEP,
-	padY: 48,
+	padY: 76,
 } as const;
 
 const sidePadding = 28;
@@ -198,54 +199,6 @@ export const getChangedFields = (edit: EditListItem): string[] => {
 	return [...keys].filter((key) => !valueEquals(before[key], after[key]));
 };
 
-interface PreparedEdit {
-	edit: EditListItem;
-	fields: string[];
-}
-
-/** The API supplies snapshots, not explicit dependencies. Index only real
- * writes, so parallel proposals with the same input share their source.
- * Prefer published values to matching proposals still under review.
- */
-const inferParents = (prepared: PreparedEdit[]) => {
-	const history = new Map<string, { accepted: EditListItem[]; pending: EditListItem[] }>();
-	const rows = new Map(prepared.map(({ edit }, row) => [edit.edit_id, row]));
-
-	// Rows are newest first. Process oldest first to exclude future writes.
-	return [...prepared].reverse().map(({ edit, fields }) => {
-		const fieldParents: Record<string, number> = Object.create(null);
-		const sources = new Set<number>();
-		for (const field of fields) {
-			const writes = history.get(field) ?? { accepted: [], pending: [] };
-			const match = (items: EditListItem[]) => {
-				for (let i = items.length - 1; i >= 0; i--) {
-					const candidate = items[i];
-					if (candidate.status === "accepted" && updatedAt(candidate) > edit.created) continue;
-					if (valueEquals(candidate.after?.[field], edit.before?.[field])) return candidate;
-				}
-			};
-			const source = edit.before && Object.prototype.hasOwnProperty.call(edit.before, field)
-				? match(writes.accepted) ?? match(writes.pending)
-				: undefined;
-			fieldParents[field] = source?.edit_id ?? BASE_ID;
-			if (source) sources.add(source.edit_id);
-
-			if (edit.after && Object.prototype.hasOwnProperty.call(edit.after, field)) {
-				if (edit.status === "accepted") {
-					writes.accepted.push(edit);
-					if (writes.accepted.length > 1 && updatedAt(writes.accepted[writes.accepted.length - 2]) > updatedAt(edit)) {
-						writes.accepted.sort((a, b) => updatedAt(a) - updatedAt(b));
-					}
-				} else if (edit.status === "pending") writes.pending.push(edit);
-				history.set(field, writes);
-			}
-		}
-		const parentIds = [...sources].sort((a, b) => rows.get(a)! - rows.get(b)!);
-		if (!parentIds.length) parentIds.push(BASE_ID);
-		return { parentIds, fieldParents };
-	}).reverse();
-};
-
 /** Group and status filters intersect. Hover never changes which fields match. */
 export const matchingGroups = (node: EditGraphNode, groups: FieldGroup[], statuses: string[]) => {
 	if (statuses.length && !statuses.includes(node.edit.status)) return [];
@@ -256,6 +209,7 @@ export const matchingGroups = (node: EditGraphNode, groups: FieldGroup[], status
 export const getEditLineage = (nodes: ReadonlyMap<number, EditGraphNode>, id: number) => {
 	const lineage = new Set([id]);
 	const selected = nodes.get(id);
+	for (const previous of selected?.intervening.values() ?? []) lineage.add(previous);
 	for (const field of selected?.fields ?? []) {
 		let node = selected;
 		while (node) {
@@ -294,6 +248,7 @@ export const branchPathsD = (edge: EditGraphEdge, leftLane: number): string => {
 	const dx = Math.sign(x - origin);
 	const fork = dx === 0 ? `M ${x} ${start}`
 		: `M ${origin} ${start} L ${x - dx * 3} ${start - 23} Q ${x} ${start - 25} ${x} ${start - 28}`;
+	if (edge.closureRow !== undefined) return `${fork} V ${nodeY(edge.closureRow)}`;
 	if (edge.mergeRow === undefined) return `${fork} V ${nodeY(edge.fromRow) - edge.dotExtent}`;
 	const end = nodeY(edge.mergeRow);
 	return `${fork} V ${end + 28} Q ${x} ${end + 25} ${x - 3} ${end + 23} L ${main} ${end}`;
@@ -303,10 +258,10 @@ export const buildEditGraph = (edits: EditListItem[]): EditGraph => {
 	const prepared = [...new Map(edits.map(edit => [edit.edit_id, edit])).values()]
 		.sort((a, b) => b.created - a.created || b.edit_id - a.edit_id)
 		.map(edit => ({ edit, fields: getChangedFields(edit) }));
-	const parents = inferParents(prepared);
-	const nodes: EditGraphNode[] = prepared.map(({ edit, fields }, index) => ({
-		edit, fields, ...parents[index],
+	const nodes: EditGraphNode[] = prepared.map(({ edit, fields }) => ({
+		edit, fields, parentIds: [], fieldParents: Object.create(null),
 		groups: fields.length ? sortGroups(fields.map(getFieldGroup)) : ["other"],
+		intervening: new Map(),
 		isTrunk: edit.status === "accepted",
 		row: 0, lane: 0,
 	}));
@@ -318,44 +273,93 @@ export const buildEditGraph = (edits: EditListItem[]): EditGraph => {
 		return node.isTrunk ? [created, { node, time: updatedAt(node.edit), merge: true }] : [created];
 	}).sort((a, b) => b.time - a.time || b.node.edit.edit_id - a.node.edit.edit_id ||
 		Number(b.merge) - Number(a.merge));
+	// Replay publication order independently of proposal creation order.
+	const published = new Map<string, EditGraphNode>();
+	const forks = new Map<string, EditGraphNode>();
+	const sharedFork = new Map<EditGraphNode, EditGraphNode>();
+	for (const { node, merge } of [...events].reverse()) {
+		const { before, after } = node.edit;
+		if (!merge) {
+			const parents = new Set<number>();
+			const origins = new Set<EditGraphNode>();
+			for (const field of node.fields) {
+				const previous = published.get(field);
+				const id = previous?.edit.edit_id ?? BASE_ID;
+				node.fieldParents[field] = id;
+				if (previous) parents.add(id);
+				const first = forks.get(field);
+				if (first) origins.add(first);
+				else forks.set(field, node);
+			}
+			node.parentIds = [...parents].sort((a, b) =>
+				updatedAt(byId.get(b)!.edit) - updatedAt(byId.get(a)!.edit) || b - a);
+			if (!parents.size) node.parentIds.push(BASE_ID);
+			if (origins.size === 1) sharedFork.set(node, [...origins][0]);
+			continue;
+		}
+
+		// Hikka rebuilds "before" at acceptance, so it can verify the
+		// preceding publication but cannot identify the author's draft base.
+		for (const field of node.fields) {
+			const previous = published.get(field);
+			if (previous && updatedAt(previous.edit) > node.edit.created &&
+				updatedAt(previous.edit) < updatedAt(node.edit) &&
+				before && Object.hasOwn(before, field) &&
+				valueEquals(previous.edit.after?.[field], before[field])) {
+				node.intervening.set(field, previous.edit.edit_id);
+			}
+			if (after && Object.hasOwn(after, field)) published.set(field, node);
+			else published.delete(field);
+		}
+		// A new published revision ends the current set of parallel forks.
+		forks.clear();
+	}
 	let baseRow = 0;
 	for (const [index, event] of events.entries()) {
 		if (!event.merge) {
 			const extra = dotExtent(event.node.groups.length) / GEO.rowHeight;
+			if (event.node.edit.status === "closed") baseRow += GEO.commitStep / GEO.rowHeight;
 			event.node.row = baseRow + extra;
 			baseRow += 1 + 2 * extra;
-		} else if (events[index + 1]?.node !== event.node ||
-			byId.get(event.node.parentIds[0])?.edit.status === "pending") {
+		} else if (events[index + 1]?.node !== event.node) {
 			event.node.mergeRow = baseRow++;
 		}
 	}
 
 	const edges: EditGraphEdge[] = [];
-	const occupiedUntil: number[] = [];
+	const starts = new Map<EditGraphNode, number>();
 	// The visual fork represents the state at creation. Field provenance can
 	// be much older and is traced independently when selecting a commit.
 	for (const node of [...nodes].reverse()) {
-		const parent = byId.get(node.parentIds[0]);
-		const proposal = parent?.edit.status === "pending" ? parent : undefined;
+		const sibling = sharedFork.get(node);
 		// Short reviews fork and rejoin within one row. Overlapping
 		// reviews retain their lane up to the separate integration event.
 		const extent = dotExtent(node.groups.length);
 		const reach = (extent + GEO.commitStep) / GEO.rowHeight;
-		const toRow = proposal
-			? proposal.row - dotExtent(proposal.groups.length) / GEO.rowHeight
-			: node.row + reach;
+		const toRow = (sibling && starts.get(sibling)) ?? node.row + reach;
+		starts.set(node, toRow);
 		const mergeRow = node.isTrunk ? node.mergeRow ?? node.row - reach : undefined;
-		const free = occupiedUntil.findIndex(end => end >= toRow);
-		node.lane = (free < 0 ? occupiedUntil.length : free) + 1;
-		occupiedUntil[node.lane - 1] = mergeRow ?? node.row - extent / GEO.rowHeight;
 		edges.push({
 			dotExtent: extent,
+			closureRow: node.edit.status === "closed" ? node.row - reach : undefined,
 			fromId: node.edit.edit_id, fromRow: node.row, fromLane: node.lane,
-			toRow, toLane: proposal?.lane ?? 0, mergeRow,
+			toRow, toLane: 0, mergeRow,
 		});
 	}
+	// Pack long spans first. Compact neighbours may share a main junction.
+	const top = (edge: EditGraphEdge) => edge.mergeRow ?? edge.closureRow ?? edge.fromRow - edge.dotExtent / GEO.rowHeight;
+	const span = (edge: EditGraphEdge) => edge.toRow - top(edge);
+	const lanes: EditGraphEdge[][] = [];
+	for (const edge of [...edges].sort((a, b) => span(b) - span(a))) {
+		let lane = lanes.findIndex(items => items.every(other =>
+			top(edge) >= other.toRow || top(other) >= edge.toRow));
+		if (lane < 0) lane = lanes.push([]) - 1;
+		lanes[lane].push(edge);
+		edge.fromLane = lane + 1;
+		byId.get(edge.fromId)!.lane = edge.fromLane;
+	}
 	return {
-		nodes, edges: edges.reverse(), baseRow, leftLane: 0, rightLane: occupiedUntil.length,
+		nodes, edges: edges.reverse(), baseRow, leftLane: 0, rightLane: lanes.length,
 		presentGroups: sortGroups(nodes.flatMap(node => node.groups)),
 	};
 };

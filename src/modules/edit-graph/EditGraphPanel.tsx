@@ -43,8 +43,8 @@ interface EditGraphPanelProps {
 const STATUS_LABELS: Record<string, string> = {
     accepted: 'Прийнято',
     pending: 'На розгляді',
-    denied: 'Відхилено',
-    closed: 'Закрито',
+    denied: 'Відхилено модератором',
+    closed: 'Закрито автором',
 };
 
 const STATUS_TEXT_CLASSES: Record<string, string> = {
@@ -155,6 +155,12 @@ const EditNodeView: React.FC<{
                 className={cn("forge-history-node", dimmed && "forge-history-dimmed")}
                 style={{ left: x - 12, top: y - height / 2, width: 24, height }}
             >
+                {(edit.status === "closed" || edit.status === "denied") && (
+                    <span className={cn("forge-history-end", STATUS_TEXT_CLASSES[edit.status])}
+                        style={{ top: height / 2 - offsets[0] - (edit.status === "closed" ? GEO.commitStep + 7 : 25) }}>
+                        <StatusIcon status={edit.status} />
+                    </span>
+                )}
                 {groups.map((group, index) => (
                     <span key={group} className="forge-history-dot" data-match={matched.includes(group)} title={getGroupLabel(group)}
                         style={{ background: matched.includes(group) ? getGroupColor(group) : undefined, width: GEO.dotSize, height: GEO.dotSize, top: height / 2 + offsets[index] }} />
@@ -241,10 +247,11 @@ const EditGraphView: React.FC<{
     const width = Math.max(viewportWidth, labelX + 210);
     const zoom = viewportWidth > 0 ? Math.max(0.87, viewportWidth / width) : 1;
     const mainX = nodeX(0, leftLane);
-    const mainTop = nodeY(0) - 72;
-    // Leave equal space beyond the upper and lower state markers.
-    const baseY = nodeY(baseRow) - 40;
-    const height = baseY + mainTop;
+    // Compact merges can sit half a row above the first commit.
+    const firstRow = edges.reduce((row, edge) => Math.min(row, edge.mergeRow ?? row), 0);
+    const mainTop = nodeY(firstRow) - GEO.commitStep;
+    const baseY = nodeY(baseRow) - GEO.rowHeight / 2 + GEO.commitStep;
+    const height = baseY + GEO.padY - GEO.commitStep;
     const nodeById = new Map(nodes.map((node) => [node.edit.edit_id, node]));
     const filtering = groupFilter.length > 0 || statusFilter.length > 0;
     const matches = new Map(nodes.map(node => [node.edit.edit_id, matchingGroups(node, groupFilter, statusFilter)]));
@@ -351,8 +358,10 @@ const EditGraphView: React.FC<{
     };
 
     // Adjacent branches share a junction. Keep it visible if either branch is visible.
+    const conflicts = new Set<number>();
     const junctions = new Map<number, boolean>();
     for (const edge of edges) {
+        if (edge.mergeRow !== undefined && nodeById.get(edge.fromId)?.intervening.size) conflicts.add(edge.mergeRow);
         const visibleBranch = !isDimmed(edge.fromId);
         if (edge.toLane === 0) junctions.set(edge.toRow, visibleBranch || !!junctions.get(edge.toRow));
         if (edge.mergeRow !== undefined) junctions.set(edge.mergeRow, visibleBranch || !!junctions.get(edge.mergeRow));
@@ -472,14 +481,18 @@ const EditGraphView: React.FC<{
                                 </g>
                             );
                         })}
-                        {Array.from(junctions, ([row, highlighted]) => (
+                        {Array.from(junctions, ([row, highlighted]) => conflicts.has(row) ? (
+                            <rect key={row} width={11} height={11} x={-5.5} y={-5.5}
+                                transform={`translate(${mainX} ${nodeY(row)}) rotate(45)`} fill="#fbbf24"
+                                className={highlighted ? undefined : "forge-history-dimmed"} />
+                        ) : (
                             <circle key={row} cx={mainX} cy={nodeY(row)} r={GEO.dotSize / 2} fill="var(--muted-foreground)"
                                 className={highlighted ? undefined : "forge-history-dimmed"} />
                         ))}
                     </svg>
                     <span className="forge-history-ref" style={{ left: labelX, top: mainTop }}>main</span>
                     <span className="forge-history-ref" style={{ left: labelX, top: baseY }}>Початковий стан</span>
-                    {nodes.map(({ edit, row, mergeRow, fields, fieldParents, parentIds }) => (
+                    {nodes.map(({ edit, row, mergeRow, fields, fieldParents, parentIds, intervening }) => (
                         <React.Fragment key={edit.edit_id}>
                             <div className={cn("forge-history-commit", isDimmed(edit.edit_id) && "forge-history-dimmed")}
                                 style={{ left: labelX, top: nodeY(row) }} data-selected={selectedId === edit.edit_id} data-active={activeId === edit.edit_id}
@@ -508,17 +521,17 @@ const EditGraphView: React.FC<{
                                     </time>}
                                 </div>
                                 {parentIds[0] !== BASE_ID && (
-                                    <div className="forge-history-sources" aria-label="Імовірні джерела змін">
+                                    <div className="forge-history-sources" aria-label="Останні прийняті правки на момент створення">
                                         {parentIds.map(id => {
                                             const sourceFields = fields.filter(field => fieldParents[field] === id);
-                                            const label = `Імовірне джерело · ${sourceFields.map(getFieldLabel).join(', ')} · #${id}`;
+                                            const label = `Остання прийнята правка на момент створення · ${sourceFields.map(getFieldLabel).join(', ')} · #${id}`;
                                             return (
                                                 <a key={id} title={label} aria-label={label} href={`/edit/${id}`}>
                                                     {sourceFields.map(field => (
                                                         <span key={field} className="forge-history-swatch"
                                                             style={{ background: matches.get(edit.edit_id)?.includes(getFieldGroup(field)) ? getGroupColor(getFieldGroup(field)) : "var(--muted-foreground)" }} />
                                                     ))}
-                                                    ← #{id}
+                                                    На час створення #{id}
                                                 </a>
                                             );
                                         })}
@@ -530,6 +543,12 @@ const EditGraphView: React.FC<{
                                     onPointerEnter={() => schedulePreview(edit.edit_id)} onPointerLeave={() => schedulePreview(null)}
                                     data-active={activeId === edit.edit_id} style={{ left: labelX, top: nodeY(mergeRow) }} href={`/edit/${edit.edit_id}`}>
                                     <span className="forge-history-commit-title">Ймовірне злиття #{edit.edit_id}</span>
+                                    {intervening.size > 0 && (
+                                        <span className="forge-history-commit-meta" style={{ color: "#fbbf24" }}>
+                                            Під час розгляду змінено · {Array.from(intervening,
+                                                ([field, id]) => `${getFieldLabel(field)} (#${id})`).join(", ")}
+                                        </span>
+                                    )}
                                     <span className="forge-history-commit-meta">Оновлено {timestamp.format(edit.updated * 1000)}</span>
                                 </a>
                             )}

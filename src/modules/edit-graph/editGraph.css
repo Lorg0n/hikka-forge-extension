@@ -134,6 +134,20 @@
 }
 .forge-history-body { @apply h-full min-h-0; }
 .forge-history-closed { @apply text-muted-foreground; }
+.forge-history-end {
+    @apply pointer-events-none absolute inline-flex items-center justify-center rounded-full border-2 bg-background;
+    left: 3px;
+    width: 18px;
+    height: 18px;
+    border-color: currentColor;
+}
+.forge-history-end.forge-history-closed {
+    @apply bg-muted-foreground text-background border-0 pointer-events-auto;
+    left: 5px;
+    width: 14px;
+    height: 14px;
+}
+.forge-history-end .forge-history-icon { width: 13px; height: 13px; }
 
 .forge-history-icon { width: 1rem; height: 1rem; flex-shrink: 0; }
 .forge-history-icon.forge-history-legend-icon { width: .75rem; height: .75rem; }

@@ -13,7 +13,7 @@ test("parallel proposals share a published source even with newer duplicate sugg
 		edit(6, { title: "A" }, { title: "C" }, "pending"),
 		edit(7, { title: "B" }, { title: "D" }, "pending"),
 	]);
-	assert.deepEqual(nodes.slice(0, 3).map(n => n.parentIds), [[5], [1], [1]]);
+	assert.deepEqual(nodes.slice(0, 3).map(n => n.parentIds), [[1], [1], [1]]);
 });
 
 test("closed and denied writes never become sources", () => {
@@ -70,13 +70,14 @@ test("last published matching value wins even when created earlier", () => {
 	assert.ok(nodes[0].lane > 0);
 });
 
-test("a proposal chain starts from its parent and returns to main on acceptance", () => {
+test("a matching pending proposal is not a published parent", () => {
 	const { nodes, edges } = buildEditGraph([
 		edit(1, {}, { title: "A" }, "pending"),
 		edit(2, { title: "A" }, { title: "B" }),
 	]);
-	assert.equal(edges[0].toLane, nodes[1].lane);
-	assert.ok(nodes[0].mergeRow < nodes[0].row);
+	assert.equal(edges[0].toLane, 0);
+	assert.deepEqual(nodes[0].parentIds, [BASE_ID]);
+	assert.ok(edges[0].mergeRow < nodes[0].row);
 	assert.equal(nodes[1].mergeRow, undefined);
 });
 
@@ -144,4 +145,25 @@ test("filter by matching fields within an edit and intersect with selected statu
 	assert.deepEqual(matchingGroups(node, ["title:ua"], ["denied"]), []);
 	assert.deepEqual(matchingGroups(node, ["title:en"], []), []);
 	assert.deepEqual(matchingGroups(node, [], ["accepted"]), node.groups);
+});
+
+test("acceptance-time before verifies an intervening publication, not the creation base", () => {
+	const { nodes, edges } = buildEditGraph([
+		edit(1, {}, { title: "A" }),
+		{ ...edit(2, { title: "C" }, { title: "B" }), updated: 6 },
+		{ ...edit(3, { title: "A" }, { title: "C" }), updated: 4 },
+	]);
+	assert.equal(edges[0].toRow, edges[1].toRow);
+	assert.deepEqual(nodes[1].parentIds, [1]);
+	assert.equal(nodes[1].intervening.get("title"), 3);
+	assert.equal(nodes[0].intervening.size, 0);
+});
+
+test("later longer branches take the inner lane even with incomplete snapshots", () => {
+	const { nodes: [long, short] } = buildEditGraph([
+		{ ...edit(1, { title: "A" }, { title: "B" }), updated: 3 },
+		{ ...edit(2, null, { title: "C" }), updated: 5 },
+	]);
+	assert.ok(long.lane < short.lane);
+	assert.equal(long.intervening.size, 0);
 });
